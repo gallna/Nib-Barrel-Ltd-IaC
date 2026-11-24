@@ -92,3 +92,10 @@ variable "backup_tier" {
   description = "Backup tier tag"
   default     = "critical-dr"
 }
+
+variable "manage_default_security_group" {
+  type        = bool
+  description = "Whether to adopt and lock down the default VPC security group (disable for local AWS emulators)"
+  default     = true
+}
+

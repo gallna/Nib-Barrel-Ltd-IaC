@@ -35,7 +35,7 @@ locals {
 
 resource "aws_route53recoverycontrolconfig_routing_control" "services" {
   for_each          = toset(local.all_service_keys)
-  name              = "${var.project}-${var.environment}-${each.key}-failover"
+  name              = "${var.project}-${var.environment}-${replace(each.key, "_", "-")}-failover"
   cluster_arn       = aws_route53recoverycontrolconfig_cluster.gaming.arn
   control_panel_arn = aws_route53recoverycontrolconfig_control_panel.gaming.arn
 }
@@ -118,7 +118,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "aga_logs" {
 
 resource "aws_globalaccelerator_accelerator" "api" {
   for_each        = toset(var.api_keys)
-  name            = "${var.project}-${var.environment}-${each.key}-aga"
+  name            = "${var.project}-${var.environment}-${replace(each.key, "_", "-")}-aga"
   ip_address_type = "IPV4"
   enabled         = true
 

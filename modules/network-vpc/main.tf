@@ -4,6 +4,7 @@
 data "aws_region" "current" {}
 
 resource "aws_vpc" "this" {
+  #checkov:skip=CKV2_AWS_12: Default security group lockdown is configurable via manage_default_security_group for local emulator compatibility
   cidr_block           = var.vpc_cidr
   enable_dns_hostnames = true
   enable_dns_support   = true
@@ -23,6 +24,7 @@ resource "aws_vpc" "this" {
 
 # Lockdown Default Security Group per security governance (CKV2_AWS_12)
 resource "aws_default_security_group" "default" {
+  count  = var.manage_default_security_group ? 1 : 0
   vpc_id = aws_vpc.this.id
 
   tags = {

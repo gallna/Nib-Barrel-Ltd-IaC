@@ -6,7 +6,19 @@ System został zaprojektowany dla skali **134M MAU** i szczytowego obciążenia 
 
 ---
 
-## 1. Kluczowe Parametry i Cele Operacyjne (SLA / SLO)
+## 1. Status Realizacji Projektu (Roadmap M1–M5)
+
+Wdrożenie realizowane jest etapowo (*Walking Skeleton* + wczesna walidacja DR i obciążenia 46,3k RPS przed budową pozostałych usług):
+
+- [x] **M1: Fundamenty, Sieć/Edge, Service Quotas i Szkielet Observability** (`foundation`, `network-vpc`, `edge-routing`, szkielet `observability-security`, środowisko `perf-opt`)
+- [ ] **M2: Warstwa Danych i DR Failover GameDay** (`data-aurora-global`, `data-valkey-dynamodb` + runbook weryfikacji RPO/RTO)
+- [ ] **M3: Thin Vertical Slice** (`/stats` na ECS Fargate ARM64 + test obciążeniowy 38,5–41,2k RPS)
+- [ ] **M4: Pełna Warstwa Compute i Canary** (13 serwisów w 5 klastrach, LiveOps AppConfig, CodeDeploy Canary)
+- [ ] **M5: Pełne Observability, Chaos Engineering (FIS) i Środowiska** (X-Ray Tail-Based Sampling, SLO Burn Rate, AWS FIS, spięcie `shared-services`, `dev`, `staging`, `perf-opt`, `prod`)
+
+---
+
+## 2. Kluczowe Parametry i Cele Operacyjne (SLA / SLO)
 
 | Parametr | Wartość docelowa | Realna wydajność architektury |
 | :--- | :--- | :--- |
@@ -19,11 +31,12 @@ System został zaprojektowany dla skali **134M MAU** i szczytowego obciążenia 
 
 ---
 
-## 2. Przegląd Architektury i Obsługiwanych Gier
+## 3. Przegląd Architektury i Obsługiwanych Gier
 
 Architektura opiera się na sprawdzonych usługach zarządzanych AWS (*boring technology*) z rygorystyczną izolacją *blast radius* per gra oraz per ścieżka biznesowa (`/stats` 89%, `/auth` 9,4%, `/payments` 1,6%):
 
-* **Edge & Routing Globalny:** **AWS Global Accelerator** (Anycast IP) sterowany przez **Route 53 ARC** (przełączenie regionu w ~30 s bez zależności od TTL DNS) oraz **Amazon CloudFront + AWS WAF** dla *Dienekes Plaza Web*.
+* **Fundamenty i Governance:** **AWS Organizations** (`shared-services`, `dev`, `staging`, `perf-opt`, `prod`), **SCP** blokujące regiony spoza UE, **IAM OIDC** dla GitHub Actions, klucze **Multi-Region AWS KMS** (w tym klucz pod *Crypto-Shredding* GDPR Art. 17) oraz zautomatyzowane podnoszenie **AWS Service Quotas** (np. 10k vCPU Fargate per region).
+* **Edge & Routing Globalny:** **AWS Global Accelerator** (Anycast IP) sterowany przez **Route 53 ARC** (przełączenie regionu w <30 s bez zależności od TTL DNS) oraz **Amazon CloudFront + AWS WAFv2** (rate limiting, ochrona OWASP / Log4j, Origin Failover) dla *Dienekes Plaza Web*.
 * **Warstwa Obliczeniowa:** **Amazon ECS na AWS Fargate (ARM64 / Graviton)** podzielony na 5 klastrów i **13 odizolowanych serwisów** (osobne pule zasobów i autoskalowanie dla `/stats`, `/auth`, `/payments` oraz `web`).
 * **Warstwa Danych i Cache:**
   * **API #1** (*Pythodorus 3* — 75M MAU): **Aurora PostgreSQL** (`db.r8g.16xlarge`) + **ElastiCache Valkey** (6 shardów).
@@ -34,15 +47,17 @@ Architektura opiera się na sprawdzonych usługach zarządzanych AWS (*boring te
 
 ---
 
-## 3. Struktura Repozytorium
+## 4. Struktura Repozytorium i Ważne Lokalizacje
 
 ```text
 .
-├── docs/                              # Single Source of Truth (Architektura, Wyliczenia, Governance)
+├── .ai/
+│   └── prompts/                       # Wersjonowane prompty (Prompt-as-Code) dla kolejnych Milestones (M1–M5)
+├── docs/                              # Single Source of Truth (Architektura, Wyliczenia, Governance, Runbooki)
 │   ├── requirements/
 │   │   └── nfr-baseline.md            # Surowe wymagania biznesowe, metryki gier i cele SLA/DR
 │   ├── capacity-planning/
-│   │   └── sizing-model.md            # Matematyka ruchu (Sekcje 1–12), dobór instancji i budżet RTO
+│   │   └── sizing-model/              # Rozbity na 12 plików model wydajnościowy (01-... do 12-...)
 │   ├── hld/
 │   │   └── architecture.md            # High-Level Design, diagramy przepływów i model Warm Standby
 │   ├── lld/
@@ -50,21 +65,23 @@ Architektura opiera się na sprawdzonych usługach zarządzanych AWS (*boring te
 │   ├── governance/
 │   │   ├── cidr-plan.md               # Plan adresacji IPAM (/16 per VPC) dla wszystkich kont AWS
 │   │   └── tagging-policy.md          # Obowiązkowe tagi i konwencja nazewnictwa zasobów
-│   └── adr/
-│       └── ADR-001.md ... ADR-011.md  # Rejestr Decyzji Architektonicznych (Architecture Decision Records)
+│   ├── adr/
+│   │   └── ADR-001.md ... ADR-011.md  # Rejestr Decyzji Architektonicznych (Architecture Decision Records)
+│   └── runbooks/                      # Trwałe procedury operacyjne SRE (DR GameDay, Load Test, FIS Go-Live)
 ├── modules/                           # Reużywalne moduły OpenTofu / Terraform
-│   ├── network-vpc/                   # VPC /16, 3 AZ, podsieci, NAT Gateways, VPC PrivateLink Endpoints
-│   ├── edge-routing/                  # Global Accelerator, Route 53 ARC, CloudFront, AWS WAF
-│   ├── data-aurora-global/            # Aurora Global Database (PG/MySQL), I/O-Optimized, RDS Proxy
-│   ├── data-valkey-dynamodb/          # ElastiCache Valkey (Cluster Mode), DynamoDB Global Tables, SQS
-│   ├── compute-ecs-fargate/           # Klastry ECS, Fargate ARM64, ALB Path Routing, CodeDeploy Canary
-│   └── observability-security/        # Multi-Region KMS, IAM, AMP/AMG, alarmy SLO Burn Rate, AWS FIS
-├── environments/                      # Konfiguracje środowisk z izolowanymi plikami stanu
+│   ├── foundation/                    # [M1] AWS Organizations, SCP, IAM/OIDC, Multi-Region KMS, Service Quotas
+│   ├── network-vpc/                   # [M1] VPC /16 (core-gaming, standard-gaming), 3 AZ, 9 podsieci, NAT, Endpoints
+│   ├── edge-routing/                  # [M1] Global Accelerator, Route 53 ARC, CloudFront, AWS WAFv2
+│   ├── observability-security/        # [M1/M5] AMP, AMG, SNS, X-Ray Tail-Based Sampling, SLO Burn Rate, FIS
+│   ├── data-aurora-global/            # [M2] Aurora Global Database (PG/MySQL), I/O-Optimized, RDS Proxy
+│   ├── data-valkey-dynamodb/          # [M2] ElastiCache Valkey (Cluster Mode), DynamoDB Global Tables, SQS
+│   └── compute-ecs-fargate/           # [M3/M4] Klastry ECS, Fargate ARM64, ALB Path Routing, CodeDeploy Canary
+├── environments/                      # Konfiguracje środowisk z izolowanymi warstwami stanu
 │   ├── shared-services/               # ECR, CI/CD, Managed Grafana
 │   ├── dev/                           # Środowisko deweloperskie i Ephemeral PRs (skala 5%)
 │   ├── staging/                       # Bramka przedprodukcyjna z aktywnym DR (skala 15%)
-│   ├── perf-opt/                      # Wierna kopia produkcji w skali 1:1 do testów obciążeniowych i DR
+│   ├── perf-opt/                      # Wierna kopia produkcji w skali 1:1 (aktywna baza dla M1–M3)
 │   └── prod/                          # Środowisko produkcyjne (Frankfurt + Irlandia)
-├── scripts/                           # Narzędzia pomocnicze (generator 134M syntetycznych kont, testy DR)
+├── scripts/                           # Narzędzia pomocnicze (testy DR GameDay, k6 load-tests, generator danych)
 ├── Makefile                           # Automatyzacja formatowania, walidacji i skanowania bezpieczeństwa
 └── README.md                          # Ten plik

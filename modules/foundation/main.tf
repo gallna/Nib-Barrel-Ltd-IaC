@@ -1,8 +1,9 @@
 # Foundation Module: AWS Organizations, SCPs, IAM OIDC, Multi-Region KMS
 
 data "aws_caller_identity" "current" {}
+data "aws_region" "current" {}
 
-# Standard KMS Policy delegating full key management to IAM root
+# Standard KMS Policy delegating full key management to IAM root and CloudWatch Logs
 data "aws_iam_policy_document" "kms_key_policy" {
   #checkov:skip=CKV_AWS_111: KMS key policy requires Resource * to delegate administration to account IAM
   #checkov:skip=CKV_AWS_109: KMS key policy requires Resource * to delegate administration to account IAM
@@ -15,6 +16,26 @@ data "aws_iam_policy_document" "kms_key_policy" {
       identifiers = ["arn:aws:iam::${data.aws_caller_identity.current.account_id}:root"]
     }
     actions   = ["kms:*"]
+    resources = ["*"]
+  }
+
+  statement {
+    sid    = "AllowCloudWatchLogs"
+    effect = "Allow"
+    principals {
+      type = "Service"
+      identifiers = [
+        "logs.${data.aws_region.current.region}.amazonaws.com",
+        "logs.amazonaws.com"
+      ]
+    }
+    actions = [
+      "kms:Encrypt*",
+      "kms:Decrypt*",
+      "kms:ReEncrypt*",
+      "kms:GenerateDataKey*",
+      "kms:Describe*"
+    ]
     resources = ["*"]
   }
 }
@@ -204,6 +225,7 @@ resource "aws_kms_alias" "multiregion_general_alias" {
 
 # Replica General Platform Multi-Region Key (eu-west-1)
 resource "aws_kms_replica_key" "multiregion_general_dr" {
+  count                   = var.enable_dr_replicas ? 1 : 0
   provider                = aws.dr
   description             = "Multi-Region KMS replica key for gaming platform encryption in ${var.environment} (DR)"
   primary_key_arn         = aws_kms_key.multiregion_general.arn
@@ -223,9 +245,10 @@ resource "aws_kms_replica_key" "multiregion_general_dr" {
 }
 
 resource "aws_kms_alias" "multiregion_general_dr_alias" {
+  count         = var.enable_dr_replicas ? 1 : 0
   provider      = aws.dr
   name          = "alias/${var.project}-${var.environment}-general"
-  target_key_id = aws_kms_replica_key.multiregion_general_dr.key_id
+  target_key_id = aws_kms_replica_key.multiregion_general_dr[0].key_id
 }
 
 # Crypto-Shredding Multi-Region KMS Key per ADR-009 (GDPR Art. 17) Primary (eu-central-1)
@@ -256,6 +279,7 @@ resource "aws_kms_alias" "crypto_shredding_alias" {
 
 # Crypto-Shredding Multi-Region KMS Replica Key (eu-west-1)
 resource "aws_kms_replica_key" "crypto_shredding_dr" {
+  count                   = var.enable_dr_replicas ? 1 : 0
   provider                = aws.dr
   description             = "Dedicated Multi-Region KMS replica key for Player PII DEK Crypto-Shredding (GDPR Art. 17) in ${var.environment} (DR)"
   primary_key_arn         = aws_kms_key.crypto_shredding.arn
@@ -275,7 +299,8 @@ resource "aws_kms_replica_key" "crypto_shredding_dr" {
 }
 
 resource "aws_kms_alias" "crypto_shredding_dr_alias" {
+  count         = var.enable_dr_replicas ? 1 : 0
   provider      = aws.dr
   name          = "alias/${var.project}-${var.environment}-crypto-shredding"
-  target_key_id = aws_kms_replica_key.crypto_shredding_dr.key_id
+  target_key_id = aws_kms_replica_key.crypto_shredding_dr[0].key_id
 }

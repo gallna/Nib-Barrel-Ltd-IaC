@@ -35,12 +35,12 @@ output "kms_general_primary_alias" {
 
 output "kms_general_dr_arn" {
   description = "Multi-Region KMS general platform replica key ARN (eu-west-1)"
-  value       = aws_kms_replica_key.multiregion_general_dr.arn
+  value       = try(aws_kms_replica_key.multiregion_general_dr[0].arn, aws_kms_key.multiregion_general.arn)
 }
 
 output "kms_general_dr_alias" {
   description = "Multi-Region KMS general platform replica key alias (eu-west-1)"
-  value       = aws_kms_alias.multiregion_general_dr_alias.name
+  value       = try(aws_kms_alias.multiregion_general_dr_alias[0].name, aws_kms_alias.multiregion_general_alias.name)
 }
 
 output "kms_crypto_shredding_primary_arn" {
@@ -55,10 +55,10 @@ output "kms_crypto_shredding_primary_alias" {
 
 output "kms_crypto_shredding_dr_arn" {
   description = "Multi-Region KMS Crypto-Shredding replica key ARN (eu-west-1)"
-  value       = aws_kms_replica_key.crypto_shredding_dr.arn
+  value       = try(aws_kms_replica_key.crypto_shredding_dr[0].arn, aws_kms_key.crypto_shredding.arn)
 }
 
 output "kms_crypto_shredding_dr_alias" {
   description = "Multi-Region KMS Crypto-Shredding replica key alias (eu-west-1)"
-  value       = aws_kms_alias.crypto_shredding_dr_alias.name
+  value       = try(aws_kms_alias.crypto_shredding_dr_alias[0].name, aws_kms_alias.crypto_shredding_alias.name)
 }

@@ -26,7 +26,7 @@ provider "aws" {
 
 provider "aws" {
   alias  = "dr"
-  region = "eu-west-1"
+  region = var.dr_region
   default_tags {
     tags = {
       Environment        = "perf-opt"
@@ -67,7 +67,8 @@ module "foundation" {
   environment           = "perf-opt"
   project               = "gm"
   create_organization   = false # Managed externally or in management account
-  enable_service_quotas = true
+  enable_service_quotas = var.enable_service_quotas
+  enable_dr_replicas    = var.enable_dr_replicas
   github_org            = "Nib-Barrel-Ltd"
   github_repo           = "Nib-Barrel-Ltd-IaC"
 
@@ -83,13 +84,14 @@ module "foundation" {
 module "vpc_core_gaming_primary" {
   source = "../../modules/network-vpc"
 
-  environment          = "perf-opt"
-  project              = "gm"
-  vpc_name             = "core-gaming"
-  vpc_cidr             = "10.10.0.0/16"
-  azs                  = ["eu-central-1a", "eu-central-1b", "eu-central-1c"]
-  nat_eip_count_per_az = 2
-  kms_key_arn          = module.foundation.kms_general_primary_arn
+  environment                   = "perf-opt"
+  project                       = "gm"
+  vpc_name                      = "core-gaming"
+  vpc_cidr                      = "10.10.0.0/16"
+  azs                           = ["eu-central-1a", "eu-central-1b", "eu-central-1c"]
+  nat_eip_count_per_az          = 2
+  kms_key_arn                   = module.foundation.kms_general_primary_arn
+  manage_default_security_group = var.manage_default_security_group
 
   service_domain      = "platform"
   service_path        = "shared"
@@ -101,13 +103,14 @@ module "vpc_core_gaming_primary" {
 module "vpc_standard_gaming_primary" {
   source = "../../modules/network-vpc"
 
-  environment          = "perf-opt"
-  project              = "gm"
-  vpc_name             = "standard-gaming"
-  vpc_cidr             = "10.11.0.0/16"
-  azs                  = ["eu-central-1a", "eu-central-1b", "eu-central-1c"]
-  nat_eip_count_per_az = 2
-  kms_key_arn          = module.foundation.kms_general_primary_arn
+  environment                   = "perf-opt"
+  project                       = "gm"
+  vpc_name                      = "standard-gaming"
+  vpc_cidr                      = "10.11.0.0/16"
+  azs                           = ["eu-central-1a", "eu-central-1b", "eu-central-1c"]
+  nat_eip_count_per_az          = 2
+  kms_key_arn                   = module.foundation.kms_general_primary_arn
+  manage_default_security_group = var.manage_default_security_group
 
   service_domain      = "platform"
   service_path        = "shared"
@@ -122,37 +125,47 @@ module "vpc_standard_gaming_primary" {
 module "vpc_core_gaming_dr" {
   source = "../../modules/network-vpc"
 
-  environment          = "perf-opt"
-  project              = "gm"
-  vpc_name             = "core-gaming-dr"
-  vpc_cidr             = "10.20.0.0/16"
-  azs                  = ["eu-west-1a", "eu-west-1b", "eu-west-1c"]
-  nat_eip_count_per_az = 2
-  kms_key_arn          = module.foundation.kms_general_dr_arn
+  environment                   = "perf-opt"
+  project                       = "gm"
+  vpc_name                      = "core-gaming-dr"
+  vpc_cidr                      = "10.20.0.0/16"
+  azs                           = var.dr_availability_zones
+  nat_eip_count_per_az          = 2
+  kms_key_arn                   = module.foundation.kms_general_dr_arn
+  manage_default_security_group = var.manage_default_security_group
 
   service_domain      = "platform"
   service_path        = "shared"
   owner_squad         = "core-platform"
   data_classification = "confidential"
   backup_tier         = "critical-dr"
+
+  providers = {
+    aws = aws.dr
+  }
 }
 
 module "vpc_standard_gaming_dr" {
   source = "../../modules/network-vpc"
 
-  environment          = "perf-opt"
-  project              = "gm"
-  vpc_name             = "standard-gaming-dr"
-  vpc_cidr             = "10.21.0.0/16"
-  azs                  = ["eu-west-1a", "eu-west-1b", "eu-west-1c"]
-  nat_eip_count_per_az = 2
-  kms_key_arn          = module.foundation.kms_general_dr_arn
+  environment                   = "perf-opt"
+  project                       = "gm"
+  vpc_name                      = "standard-gaming-dr"
+  vpc_cidr                      = "10.21.0.0/16"
+  azs                           = var.dr_availability_zones
+  nat_eip_count_per_az          = 2
+  kms_key_arn                   = module.foundation.kms_general_dr_arn
+  manage_default_security_group = var.manage_default_security_group
 
   service_domain      = "platform"
   service_path        = "shared"
   owner_squad         = "core-platform"
   data_classification = "confidential"
   backup_tier         = "critical-dr"
+
+  providers = {
+    aws = aws.dr
+  }
 }
 
 # ---------------------------------------------------------------------------------------------------------------------

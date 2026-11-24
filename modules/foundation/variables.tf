@@ -45,3 +45,8 @@ variable "enable_service_quotas" {
   description = "Whether to automatically request Service Quotas via Terraform"
   default     = true
 }
+variable "enable_dr_replicas" {
+  description = "Tworzenie replik Multi-Region KMS (wyłączyć, gdy emulator działa w pojedynczym regionie)."
+  type        = bool
+  default     = true
+}
