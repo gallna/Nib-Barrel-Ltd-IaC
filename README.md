@@ -13,7 +13,7 @@ Wdrożenie realizowane jest etapowo (*Walking Skeleton* + wczesna walidacja DR i
 - [x] **M1: Fundamenty, Sieć/Edge, Service Quotas i Szkielet Observability** (`foundation`, `network-vpc`, `edge-routing`, szkielet `observability-security`, środowisko `perf-opt`)
 - [x] **M2: Warstwa Danych i DR Failover GameDay** (`data-aurora-global`, `data-valkey-dynamodb` + runbook weryfikacji RPO/RTO)
 - [x] **M3: Thin Vertical Slice** (`compute-ecs-fargate` na ECS Fargate ARM64 Graviton + worker Batch Upsert + test obciążeniowy k6 dla 38,5–41,2k RPS)
-- [ ] **M4: Pełna Warstwa Compute i Canary** (13 serwisów w 5 klastrach, LiveOps AppConfig, CodeDeploy Canary)
+- [x] **M4: Pełna Warstwa Compute i Canary** (13 odizolowanych serwisów w 5 klastrach ECS Fargate ARM64, LiveOps AppConfig, workery Transactional Outbox i rekoncyliacji 3rd-party, autoskalowanie do 273 zadań i wdrożenia CodeDeploy Canary z automatycznym rollbackiem)
 - [ ] **M5: Pełne Observability, Chaos Engineering (FIS) i Środowiska** (X-Ray Tail-Based Sampling, SLO Burn Rate, AWS FIS, spięcie `shared-services`, `dev`, `staging`, `perf-opt`, `prod`)
 
 ---
@@ -35,7 +35,7 @@ Wdrożenie realizowane jest etapowo (*Walking Skeleton* + wczesna walidacja DR i
 
 Architektura opiera się na sprawdzonych usługach zarządzanych AWS (*boring technology*) z rygorystyczną izolacją *blast radius* per gra oraz per ścieżka biznesowa (`/stats` 89%, `/auth` 9,4%, `/payments` 1,6%):
 
-* **Fundamenty i Governance:** **AWS Organizations** (`shared-services`, `dev`, `staging`, `perf-opt`, `prod`), **SCP** blokujące regiony spoza UE, **IAM OIDC** dla GitHub Actions, klucze **Multi-Region AWS KMS** (w tym klucz pod *Crypto-Shredding* GDPR Art. 17) oraz zautomatyzowane podnoszenie **AWS Service Quotas** (np. 10k vCPU Fargate per region).
+* **Fundamenty i Governance:** **AWS Organizations** (`shared-services`, `dev`, `staging`, `perf-opt`, `prod`), **SCP** blokujące regiony spoza UE, **IAM OIDC** dla GitHub Actions, klucze **Multi-Region AWS KMS** (w tym dedykowany klucz pod *Crypto-Shredding* GDPR Art. 17 oraz asymetryczny klucz ES256 do podpisywania tokenów JWT per ADR-006) oraz zautomatyzowane podnoszenie **AWS Service Quotas** (np. 10k vCPU Fargate per region).
 * **Edge & Routing Globalny:** **AWS Global Accelerator** (Anycast IP) sterowany przez **Route 53 ARC** (przełączenie regionu w <30 s bez zależności od TTL DNS) oraz **Amazon CloudFront + AWS WAFv2** (rate limiting, ochrona OWASP / Log4j, Origin Failover) dla *Dienekes Plaza Web*.
 * **Warstwa Obliczeniowa:** **Amazon ECS na AWS Fargate (ARM64 / Graviton)** podzielony na 5 klastrów i **13 odizolowanych serwisów** (osobne pule zasobów i autoskalowanie dla `/stats`, `/auth`, `/payments` oraz `web`).
 * **Warstwa Danych i Cache:**
@@ -43,7 +43,10 @@ Architektura opiera się na sprawdzonych usługach zarządzanych AWS (*boring te
   * **API #2** (*Theognis per Megara* — 1M MAU): **Aurora PostgreSQL** (`db.r8g.xlarge`) + **ElastiCache Valkey** (1 shard).
   * **API #3** (*Agrippa Mosa* + *Agrippa Mosa 2* — 52M MAU): **Aurora PostgreSQL** (`db.r8g.12xlarge`) + **ElastiCache Valkey** (4 shardy).
   * **API #4** (*Dienekes Plaza* Android + Web — 6M MAU): **Aurora MySQL** (`db.r8g.4xlarge`) + **ElastiCache Valkey** (2 shardy).
-  * Wszystkie klastry chronione przez **Amazon RDS Proxy** (Endpointy RW/RO) oraz wspierane przez **DynamoDB Global Tables** (sesje `/auth`) i **Amazon SQS** (buforowanie *Write-Behind* dla `/stats`).
+  * Wszystkie klastry chronione przez **Amazon RDS Proxy** (Endpointy RW/RO) oraz wspierane przez **DynamoDB Global Tables** (sesje `/auth`) i **Amazon SQS** (buforowanie *Write-Behind* dla `/stats` oraz rekoncyliacja 3rd-party dla `/payments`).
+* **LiveOps & Safe Continuous Delivery:**
+  * **AWS AppConfig:** dynamiczne sterowanie balansem rozgrywki i mechanizmem *Load Shedding* (zmiana progów przeciążeniowych w locie bez restartu kontenerów).
+  * **AWS CodeDeploy (ECS Canary):** stopniowe wdrożenia canary (`10% -> 50% -> 100%` w trybie `ECSCanary10Percent5Minutes`) z automatycznym wycofywaniem w 15 sekund po naruszeniu budżetu błędów SLI.
 
 ---
 
@@ -69,58 +72,74 @@ Architektura opiera się na sprawdzonych usługach zarządzanych AWS (*boring te
 │   │   └── ADR-001.md ... ADR-011.md  # Rejestr Decyzji Architektonicznych (Architecture Decision Records)
 │   └── runbooks/                      # Trwałe procedury operacyjne SRE (DR GameDay, Load Test, FIS Go-Live)
 ├── modules/                           # Reużywalne moduły OpenTofu / Terraform
-│   ├── foundation/                    # [M1] AWS Organizations, SCP, IAM/OIDC, Multi-Region KMS, Service Quotas
+│   ├── foundation/                    # [M1/M4] AWS Organizations, SCP, Multi-Region KMS, ES256 JWT, Service Quotas
 │   ├── network-vpc/                   # [M1] VPC /16 (core-gaming, standard-gaming), 3 AZ, 9 podsieci, NAT, Endpoints
 │   ├── edge-routing/                  # [M1] Global Accelerator, Route 53 ARC, CloudFront, AWS WAFv2
 │   ├── observability-security/        # [M1/M5] AMP, AMG, SNS, X-Ray Tail-Based Sampling, SLO Burn Rate, FIS
 │   ├── data-aurora-global/            # [M2] Aurora Global Database (PG/MySQL), I/O-Optimized, RDS Proxy
-│   ├── data-valkey-dynamodb/          # [M2] ElastiCache Valkey (Cluster Mode), DynamoDB Global Tables, SQS
-│   └── compute-ecs-fargate/           # [M3/M4] Klastry ECS, Fargate ARM64, ALB Path Routing, CodeDeploy Canary
+│   ├── data-valkey-dynamodb/          # [M2/M4] ElastiCache Valkey, DynamoDB Global Tables, SQS Write-Behind & Reconciliation
+│   └── compute-ecs-fargate/           # [M3/M4] Klastry ECS, Fargate ARM64, ALB Routing, AppConfig LiveOps, CodeDeploy Canary
 ├── environments/                      # Konfiguracje środowisk z izolowanymi warstwami stanu
 │   ├── shared-services/               # ECR, CI/CD, Managed Grafana
 │   ├── dev/                           # Środowisko deweloperskie i Ephemeral PRs (skala 5%)
 │   ├── staging/                       # Bramka przedprodukcyjna z aktywnym DR (skala 15%)
-│   ├── perf-opt/                      # Wierna kopia produkcji w skali 1:1 (aktywna baza dla M1–M3)
+│   ├── perf-opt/                      # Wierna kopia produkcji w skali 1:1 (aktywna baza dla M1–M4)
 │   └── prod/                          # Środowisko produkcyjne (Frankfurt + Irlandia)
-├── scripts/                           # Narzędzia pomocnicze (testy DR GameDay, k6 load-tests, generator danych)
+├── scripts/                           # Narzędzia pomocnicze (testy DR GameDay, k6 load-tests, sample app)
 ├── Makefile                           # Automatyzacja formatowania, walidacji i skanowania bezpieczeństwa
 └── README.md                          # Ten plik
+```
 
 ---
 
 ## 5. Kolejność wdrożenia warstw (Terraform)
-1. `modules/foundation` (KMS, IAM, Service Quotas)
-2. `modules/network-vpc` (VPC, Endpoints, NAT GW)
-3. `modules/edge-routing` (Global Accelerator, Route 53 ARC, WAFv2)
-4. `modules/observability-security` (AMP, AMG, SNS)
-5. `modules/data-aurora-global` (Aurora Global DB, RDS Proxy RW/RO)
-6. `modules/data-valkey-dynamodb` (Valkey, DynamoDB, SQS Write-Behind, BI Pipeline)
-7. `modules/compute-ecs-fargate` (Klastry ECS, Fargate ARM64, ALB Path Routing, ADOT Sidecar, Autoscaling, Workery Batch Upsert)
-8. Środowisko docelowe w `environments/perf-opt` (gdzie moduły są orkiestrowane; uruchom `terraform apply` tutaj)
+
+Wdrożenie infrastruktury realizowane jest sekwencyjnie w 4 niezależnych warstwach stanu (*State Layers*), eliminując zależności cykliczne:
+
+1. **Warstwa 00 — Fundamenty (`00-foundation`):**
+   - Moduł: `modules/foundation`
+   - Zasoby: Klucze Multi-Region KMS (General, Crypto-Shredding, asymetryczny klucz ES256 do podpisywania JWT), role IAM OIDC, AWS Organizations, Service Quotas.
+2. **Warstwa 01 — Sieć i Brzeg (`01-network-edge`):**
+   - Moduły: `modules/network-vpc`, `modules/edge-routing`
+   - Zasoby: VPC `/16` (`core-gaming`, `standard-gaming` w `eu-central-1` i `eu-west-1`), NAT Gatewaye z pulą EIP, endpointy AWS PrivateLink, AWS Global Accelerator, Route 53 ARC, CloudFront i reguły AWS WAFv2.
+3. **Warstwa 02 — Dane i Stan (`02-data-stateful`):**
+   - Moduły: `modules/data-aurora-global`, `modules/data-valkey-dynamodb`
+   - Zasoby: 4 klastry Aurora Global Database (I/O-Optimized), pule połączeń RDS Proxy (RW/RO), 4 klastry ElastiCache Valkey (Cluster Mode), DynamoDB Global Tables (sesje uwierzytelniania), kolejki SQS (*Write-Behind* oraz *Payments Reconciliation*), potok BI Kinesis Firehose do S3.
+4. **Warstwa 03 — Obliczenia i Aplikacje (`03-compute-apps`):**
+   - Moduły: `modules/compute-ecs-fargate`, `modules/observability-security`
+   - Zasoby: 5 klastrów ECS Fargate Graviton ARM64 (`api-1`, `api-2`, `api-3`, `api-4`, `web`), 13 odizolowanych usług z routingiem po ścieżkach na ALB (`/stats`, `/auth`, `/payments`, `/*`), workery *Batch Upsert*, *Transactional Outbox* oraz *Payments Reconciliation*, aplikacje AWS AppConfig LiveOps z walidacją schematów JSON, reguły autoskalowania Target Tracking (do 273 zadań) oraz grupy wdrożeniowe AWS CodeDeploy Canary (`10% -> 50% -> 100%`) z automatycznym rollbackiem.
+5. **Orkiestracja w środowisku (`environments/perf-opt`):**
+   - Wszystkie moduły są spinane w katalogu środowiska docelowego (`cd environments/perf-opt`).
+   - Polecenie `terraform apply` wykonuje się na tym poziomie po wcześniejszej walidacji.
 
 ---
 
-## 6. Instrukcja Uruchomienia Testu Obciążeniowego `/stats` (Milestone 3)
+## 6. Instrukcja Uruchomienia Testów Obciążeniowych (Milestone 3 & 4)
 
-Po zaaplikowaniu infrastruktury w środowisku `perf-opt` wykonaj poniższe kroki, aby zweryfikować zachowanie systemu pod obciążeniem **38,5k – 41,2k RPS** (oraz surge do **46 313 Peak RPS**):
+Po zaaplikowaniu infrastruktury w środowisku `perf-opt` wykonaj poniższe kroki w celu empirycznej weryfikacji architektury:
+
+### A. Pełny Test Ekosystemu przy 46 313 Peak RPS (Milestone 4):
+Test uruchamia symulację pełnego ruchu na wszystkie 13 usług jednocześnie (`/stats` 41,2k RPS, `/auth` 4,3k RPS, `/payments` 741 RPS, `web` 375 RPS):
 
 ```bash
-# 1. Przejdź do katalogu środowiska i zweryfikuj wyjścia
+# 1. Przejdź do katalogu środowiska i zweryfikuj wyjścia ALB
 cd environments/perf-opt
-terraform output stats_slice_alb_dns_names
+terraform output all_alb_dns_names
 
-# 2. Sprawdź dostępność endpointów health check
-API1_ALB=$(terraform output -json stats_slice_alb_dns_names | jq -r '.api_1')
-curl -i "http://${API1_ALB}/healthz"
-
-# 3. Uruchom test obciążeniowy k6 za pomocą dedykowanego runnera
+# 2. Uruchom pełny test k6 (Full Compute Envelope)
 cd ../..
+export TEST_MODE="full"
 ./scripts/load-test/run-load-test.sh
-
-# 4. Monitoruj metryki w czasie rzeczywistym
-# Szczegółowa procedura, zapytania PromQL i progi akceptacji SLO p99 < 150 ms
-# znajdują się w dedykowanym runbooku:
-# docs/runbooks/load-testing-46k-rps.md
 ```
 
+### B. Test Pionowego Wycinka `/stats` przy 41,2k RPS (Milestone 3 — Thin Slice):
+Test skupiony wyłącznie na weryfikacji wzorca *Cache-Aside + Write-Behind* na dwóch największych klastrach API #1 i API #3:
 
+```bash
+export TEST_MODE="stats"
+./scripts/load-test/run-load-test.sh
+```
+
+### C. Weryfikacja LiveOps & Load Shedding (AWS AppConfig) oraz CodeDeploy Canary:
+Szczegółowe instrukcje dynamicznej modyfikacji parametrów przeciążeniowych w locie (bez restartu kontenerów) oraz symulacji automatycznego rollbacku wdrożenia kanarkowego po naruszeniu budżetu błędów SLI znajdują się w runbooku operacyjnym:
+- **`docs/runbooks/load-testing-46k-rps.md`**

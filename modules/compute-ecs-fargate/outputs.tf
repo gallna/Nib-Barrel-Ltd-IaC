@@ -62,3 +62,33 @@ output "task_role_arn" {
   description = "IAM Role ARN for ECS Tasks"
   value       = aws_iam_role.task_role.arn
 }
+
+output "appconfig_application_id" {
+  description = "AWS AppConfig Application ID for LiveOps"
+  value       = var.enable_appconfig ? aws_appconfig_application.liveops[0].id : null
+}
+
+output "appconfig_environment_id" {
+  description = "AWS AppConfig Environment ID"
+  value       = var.enable_appconfig ? aws_appconfig_environment.liveops[0].environment_id : null
+}
+
+output "appconfig_profile_id" {
+  description = "AWS AppConfig Configuration Profile ID"
+  value       = var.enable_appconfig ? aws_appconfig_configuration_profile.runtime_config[0].configuration_profile_id : null
+}
+
+output "codedeploy_app_name" {
+  description = "AWS CodeDeploy application name for ECS Canary"
+  value       = var.enable_canary_deployment ? aws_codedeploy_app.ecs[0].name : null
+}
+
+output "codedeploy_deployment_group_names" {
+  description = "Map of ECS service names to CodeDeploy deployment group names"
+  value       = var.enable_canary_deployment ? { for k, v in aws_codedeploy_deployment_group.services : k => v.deployment_group_name } : {}
+}
+
+output "target_group_green_arns" {
+  description = "Map of ECS service names to ALB green target group ARNs"
+  value       = var.enable_canary_deployment ? { for k, v in aws_lb_target_group.services_green : k => v.arn } : {}
+}

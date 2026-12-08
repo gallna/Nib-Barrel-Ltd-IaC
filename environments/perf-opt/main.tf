@@ -353,17 +353,22 @@ resource "aws_iam_role" "firehose_amp_role" {
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
-# 9. Compute Layer (03-compute-apps) - Milestone 3: Thin Vertical Slice (/stats)
+# 9. Compute Layer (03-compute-apps) - Milestone 4: Full Compute Layer (13 Services across 5 Clusters)
+# Architecture Decisions: ADR-003, ADR-006, ADR-007, ADR-011
+# Sizing Model: Peak 46 313 RPS, 93 tasks min, up to 273 tasks max at peak
 # ---------------------------------------------------------------------------------------------------------------------
 locals {
-  stats_slice_clusters = {
+  ecs_clusters = {
+    # -------------------------------------------------------------------------
+    # Cluster 1: API #1 (Pythodorus 3 - 75M MAU)
+    # -------------------------------------------------------------------------
     api_1 = {
       cluster_name    = "api-1"
       vpc_id          = module.vpc_core_gaming_primary.vpc_id
       public_subnets  = module.vpc_core_gaming_primary.public_subnet_ids
       private_subnets = module.vpc_core_gaming_primary.private_app_subnet_ids
       services = {
-        # API #1 (Pythodorus 3): 21 527 Peak RPS on /stats (Min 24, Max 90 tasks, target 350 RPS/task)
+        # /stats: 21 527 Peak RPS (Min 24, Max 90 tasks, target 350 RPS/task)
         stats = {
           cpu        = 2048
           memory     = 4096
@@ -371,6 +376,24 @@ locals {
           max        = 90
           rps_target = 350
           path       = "/v1/stats/*"
+        }
+        # /auth: 2 274 Peak RPS (Min 6, Max 15 tasks, target 350 RPS/task)
+        auth = {
+          cpu        = 2048
+          memory     = 4096
+          min        = 6
+          max        = 15
+          rps_target = 350
+          path       = "/v1/auth/*"
+        }
+        # /payments: 387 Peak RPS (Min 6, Max 12 tasks, target 180 RPS/task, SLO 99.99%)
+        payments = {
+          cpu        = 2048
+          memory     = 4096
+          min        = 6
+          max        = 12
+          rps_target = 180
+          path       = "/v1/payments/*"
         }
       }
       workers = {
@@ -385,23 +408,132 @@ locals {
           batch_size       = 500
           flush_window_sec = 2
         }
+        # Transactional Outbox Worker per ADR-007
+        transactional_outbox = {
+          cpu              = 1024
+          memory           = 2048
+          min              = 2
+          max              = 6
+          sqs_queue_url    = ""
+          sqs_queue_arn    = ""
+          batch_size       = 100
+          flush_window_sec = 1
+        }
+        # 3rd-Party Payments Reconciliation Worker per Section 6.1
+        payments_reconciliation = {
+          cpu              = 1024
+          memory           = 2048
+          min              = 2
+          max              = 4
+          sqs_queue_url    = module.valkey_dynamodb["api_1"].payments_reconciliation_queue_url
+          sqs_queue_arn    = module.valkey_dynamodb["api_1"].payments_reconciliation_queue_arn
+          batch_size       = 50
+          flush_window_sec = 5
+        }
       }
       env_vars = {
-        VALKEY_ENDPOINT       = module.valkey_dynamodb["api_1"].valkey_configuration_endpoint
-        RDS_PROXY_RW_ENDPOINT = module.aurora_global["api_1"].primary_rds_proxy_rw_endpoint
-        RDS_PROXY_RO_ENDPOINT = module.aurora_global["api_1"].primary_rds_proxy_ro_endpoint
-        STATS_SQS_URL         = module.valkey_dynamodb["api_1"].stats_sqs_queue_url
-        DB_SECRET_ARN         = module.aurora_global["api_1"].db_secret_arn
-        AMP_WORKSPACE_ID      = module.observability_security.amp_workspace_id
+        VALKEY_ENDPOINT                 = module.valkey_dynamodb["api_1"].valkey_configuration_endpoint
+        RDS_PROXY_RW_ENDPOINT           = module.aurora_global["api_1"].primary_rds_proxy_rw_endpoint
+        RDS_PROXY_RO_ENDPOINT           = module.aurora_global["api_1"].primary_rds_proxy_ro_endpoint
+        STATS_SQS_URL                   = module.valkey_dynamodb["api_1"].stats_sqs_queue_url
+        PAYMENTS_RECONCILIATION_SQS_URL = module.valkey_dynamodb["api_1"].payments_reconciliation_queue_url
+        DB_SECRET_ARN                   = module.aurora_global["api_1"].db_secret_arn
+        AMP_WORKSPACE_ID                = module.observability_security.amp_workspace_id
+        DYNAMODB_AUTH_TABLE             = module.valkey_dynamodb["api_1"].dynamodb_auth_table_name
       }
     }
+
+    # -------------------------------------------------------------------------
+    # Cluster 2: API #2 (Theognis per Megara - 1M MAU)
+    # -------------------------------------------------------------------------
+    api_2 = {
+      cluster_name    = "api-2"
+      vpc_id          = module.vpc_standard_gaming_primary.vpc_id
+      public_subnets  = module.vpc_standard_gaming_primary.public_subnet_ids
+      private_subnets = module.vpc_standard_gaming_primary.private_app_subnet_ids
+      services = {
+        # /stats: 668 Peak RPS (Min 3, Max 8 tasks, target 350 RPS/task)
+        stats = {
+          cpu        = 2048
+          memory     = 4096
+          min        = 3
+          max        = 8
+          rps_target = 350
+          path       = "/v1/stats/*"
+        }
+        # /auth: 71 Peak RPS (Min 3, Max 6 tasks, target 350 RPS/task)
+        auth = {
+          cpu        = 2048
+          memory     = 4096
+          min        = 3
+          max        = 6
+          rps_target = 350
+          path       = "/v1/auth/*"
+        }
+        # /payments: 12 Peak RPS (Min 3, Max 6 tasks, target 180 RPS/task, SLO 99.99%)
+        payments = {
+          cpu        = 2048
+          memory     = 4096
+          min        = 3
+          max        = 6
+          rps_target = 180
+          path       = "/v1/payments/*"
+        }
+      }
+      workers = {
+        stats_batch_upsert = {
+          cpu              = 1024
+          memory           = 2048
+          min              = 2
+          max              = 4
+          sqs_queue_url    = module.valkey_dynamodb["api_2"].stats_sqs_queue_url
+          sqs_queue_arn    = module.valkey_dynamodb["api_2"].stats_sqs_queue_arn
+          batch_size       = 100
+          flush_window_sec = 2
+        }
+        transactional_outbox = {
+          cpu              = 1024
+          memory           = 2048
+          min              = 1
+          max              = 2
+          sqs_queue_url    = ""
+          sqs_queue_arn    = ""
+          batch_size       = 50
+          flush_window_sec = 2
+        }
+        payments_reconciliation = {
+          cpu              = 1024
+          memory           = 2048
+          min              = 1
+          max              = 2
+          sqs_queue_url    = module.valkey_dynamodb["api_2"].payments_reconciliation_queue_url
+          sqs_queue_arn    = module.valkey_dynamodb["api_2"].payments_reconciliation_queue_arn
+          batch_size       = 20
+          flush_window_sec = 5
+        }
+      }
+      env_vars = {
+        VALKEY_ENDPOINT                 = module.valkey_dynamodb["api_2"].valkey_configuration_endpoint
+        RDS_PROXY_RW_ENDPOINT           = module.aurora_global["api_2"].primary_rds_proxy_rw_endpoint
+        RDS_PROXY_RO_ENDPOINT           = module.aurora_global["api_2"].primary_rds_proxy_ro_endpoint
+        STATS_SQS_URL                   = module.valkey_dynamodb["api_2"].stats_sqs_queue_url
+        PAYMENTS_RECONCILIATION_SQS_URL = module.valkey_dynamodb["api_2"].payments_reconciliation_queue_url
+        DB_SECRET_ARN                   = module.aurora_global["api_2"].db_secret_arn
+        AMP_WORKSPACE_ID                = module.observability_security.amp_workspace_id
+        DYNAMODB_AUTH_TABLE             = module.valkey_dynamodb["api_1"].dynamodb_auth_table_name
+      }
+    }
+
+    # -------------------------------------------------------------------------
+    # Cluster 3: API #3 (Agrippa Mosa + Mosa 2 - 52M MAU)
+    # -------------------------------------------------------------------------
     api_3 = {
       cluster_name    = "api-3"
       vpc_id          = module.vpc_core_gaming_primary.vpc_id
       public_subnets  = module.vpc_core_gaming_primary.public_subnet_ids
       private_subnets = module.vpc_core_gaming_primary.private_app_subnet_ids
       services = {
-        # API #3 (Agrippa Mosa + Mosa 2): 15 353 Peak RPS on /stats (Min 18, Max 65 tasks, target 350 RPS/task)
+        # /stats: 15 353 Peak RPS (Min 18, Max 65 tasks, target 350 RPS/task)
         stats = {
           cpu        = 2048
           memory     = 4096
@@ -410,9 +542,26 @@ locals {
           rps_target = 350
           path       = "/v1/stats/*"
         }
+        # /auth: 1 622 Peak RPS (Min 6, Max 12 tasks, target 350 RPS/task)
+        auth = {
+          cpu        = 2048
+          memory     = 4096
+          min        = 6
+          max        = 12
+          rps_target = 350
+          path       = "/v1/auth/*"
+        }
+        # /payments: 276 Peak RPS (Min 6, Max 10 tasks, target 180 RPS/task, SLO 99.99%)
+        payments = {
+          cpu        = 2048
+          memory     = 4096
+          min        = 6
+          max        = 10
+          rps_target = 180
+          path       = "/v1/payments/*"
+        }
       }
       workers = {
-        # Write-Behind SQS -> Aurora Batch Upsert (co 2 s, do 500 rekordów) per ADR-005
         stats_batch_upsert = {
           cpu              = 2048
           memory           = 4096
@@ -423,35 +572,171 @@ locals {
           batch_size       = 500
           flush_window_sec = 2
         }
+        transactional_outbox = {
+          cpu              = 1024
+          memory           = 2048
+          min              = 2
+          max              = 4
+          sqs_queue_url    = ""
+          sqs_queue_arn    = ""
+          batch_size       = 100
+          flush_window_sec = 1
+        }
+        payments_reconciliation = {
+          cpu              = 1024
+          memory           = 2048
+          min              = 2
+          max              = 4
+          sqs_queue_url    = module.valkey_dynamodb["api_3"].payments_reconciliation_queue_url
+          sqs_queue_arn    = module.valkey_dynamodb["api_3"].payments_reconciliation_queue_arn
+          batch_size       = 50
+          flush_window_sec = 5
+        }
       }
       env_vars = {
-        VALKEY_ENDPOINT       = module.valkey_dynamodb["api_3"].valkey_configuration_endpoint
-        RDS_PROXY_RW_ENDPOINT = module.aurora_global["api_3"].primary_rds_proxy_rw_endpoint
-        RDS_PROXY_RO_ENDPOINT = module.aurora_global["api_3"].primary_rds_proxy_ro_endpoint
-        STATS_SQS_URL         = module.valkey_dynamodb["api_3"].stats_sqs_queue_url
-        DB_SECRET_ARN         = module.aurora_global["api_3"].db_secret_arn
+        VALKEY_ENDPOINT                 = module.valkey_dynamodb["api_3"].valkey_configuration_endpoint
+        RDS_PROXY_RW_ENDPOINT           = module.aurora_global["api_3"].primary_rds_proxy_rw_endpoint
+        RDS_PROXY_RO_ENDPOINT           = module.aurora_global["api_3"].primary_rds_proxy_ro_endpoint
+        STATS_SQS_URL                   = module.valkey_dynamodb["api_3"].stats_sqs_queue_url
+        PAYMENTS_RECONCILIATION_SQS_URL = module.valkey_dynamodb["api_3"].payments_reconciliation_queue_url
+        DB_SECRET_ARN                   = module.aurora_global["api_3"].db_secret_arn
+        AMP_WORKSPACE_ID                = module.observability_security.amp_workspace_id
+        DYNAMODB_AUTH_TABLE             = module.valkey_dynamodb["api_1"].dynamodb_auth_table_name
+      }
+    }
+
+    # -------------------------------------------------------------------------
+    # Cluster 4: API #4 (Dienekes Plaza Android + Web API - 6M MAU)
+    # -------------------------------------------------------------------------
+    api_4 = {
+      cluster_name    = "api-4"
+      vpc_id          = module.vpc_standard_gaming_primary.vpc_id
+      public_subnets  = module.vpc_standard_gaming_primary.public_subnet_ids
+      private_subnets = module.vpc_standard_gaming_primary.private_app_subnet_ids
+      services = {
+        # /stats: 3 671 Peak RPS (Min 6, Max 20 tasks, target 350 RPS/task)
+        stats = {
+          cpu        = 2048
+          memory     = 4096
+          min        = 6
+          max        = 20
+          rps_target = 350
+          path       = "/v1/stats/*"
+        }
+        # /auth: 388 Peak RPS (Min 3, Max 8 tasks, target 350 RPS/task)
+        auth = {
+          cpu        = 2048
+          memory     = 4096
+          min        = 3
+          max        = 8
+          rps_target = 350
+          path       = "/v1/auth/*"
+        }
+        # /payments: 66 Peak RPS (Min 3, Max 6 tasks, target 180 RPS/task, SLO 99.99%)
+        payments = {
+          cpu        = 2048
+          memory     = 4096
+          min        = 3
+          max        = 6
+          rps_target = 180
+          path       = "/v1/payments/*"
+        }
+      }
+      workers = {
+        stats_batch_upsert = {
+          cpu              = 1024
+          memory           = 2048
+          min              = 2
+          max              = 6
+          sqs_queue_url    = module.valkey_dynamodb["api_4"].stats_sqs_queue_url
+          sqs_queue_arn    = module.valkey_dynamodb["api_4"].stats_sqs_queue_arn
+          batch_size       = 200
+          flush_window_sec = 2
+        }
+        transactional_outbox = {
+          cpu              = 1024
+          memory           = 2048
+          min              = 1
+          max              = 3
+          sqs_queue_url    = ""
+          sqs_queue_arn    = ""
+          batch_size       = 50
+          flush_window_sec = 2
+        }
+        payments_reconciliation = {
+          cpu              = 1024
+          memory           = 2048
+          min              = 1
+          max              = 2
+          sqs_queue_url    = module.valkey_dynamodb["api_4"].payments_reconciliation_queue_url
+          sqs_queue_arn    = module.valkey_dynamodb["api_4"].payments_reconciliation_queue_arn
+          batch_size       = 30
+          flush_window_sec = 5
+        }
+      }
+      env_vars = {
+        VALKEY_ENDPOINT                 = module.valkey_dynamodb["api_4"].valkey_configuration_endpoint
+        RDS_PROXY_RW_ENDPOINT           = module.aurora_global["api_4"].primary_rds_proxy_rw_endpoint
+        RDS_PROXY_RO_ENDPOINT           = module.aurora_global["api_4"].primary_rds_proxy_ro_endpoint
+        STATS_SQS_URL                   = module.valkey_dynamodb["api_4"].stats_sqs_queue_url
+        PAYMENTS_RECONCILIATION_SQS_URL = module.valkey_dynamodb["api_4"].payments_reconciliation_queue_url
+        DB_SECRET_ARN                   = module.aurora_global["api_4"].db_secret_arn
+        AMP_WORKSPACE_ID                = module.observability_security.amp_workspace_id
+        DYNAMODB_AUTH_TABLE             = module.valkey_dynamodb["api_1"].dynamodb_auth_table_name
+      }
+    }
+
+    # -------------------------------------------------------------------------
+    # Cluster 5: Web (Dienekes Plaza Web SSR / BFF - 1M MAU)
+    # -------------------------------------------------------------------------
+    web = {
+      cluster_name    = "web"
+      vpc_id          = module.vpc_standard_gaming_primary.vpc_id
+      public_subnets  = module.vpc_standard_gaming_primary.public_subnet_ids
+      private_subnets = module.vpc_standard_gaming_primary.private_app_subnet_ids
+      services = {
+        # frontend: 375 Peak RPS (Min 6, Max 15 tasks, target 180 RPS/task)
+        frontend = {
+          cpu        = 2048
+          memory     = 4096
+          min        = 6
+          max        = 15
+          rps_target = 180
+          path       = "/*"
+        }
+      }
+      workers = {}
+      env_vars = {
+        VALKEY_ENDPOINT       = module.valkey_dynamodb["api_4"].valkey_configuration_endpoint
+        API4_BACKEND_ENDPOINT = "http://gm-perf-opt-api-4-alb"
         AMP_WORKSPACE_ID      = module.observability_security.amp_workspace_id
+        DYNAMODB_AUTH_TABLE   = module.valkey_dynamodb["api_1"].dynamodb_auth_table_name
       }
     }
   }
 }
 
-module "compute_ecs_stats_slice" {
-  for_each = local.stats_slice_clusters
+module "compute_ecs" {
+  for_each = local.ecs_clusters
   source   = "../../modules/compute-ecs-fargate"
 
-  environment               = "perf-opt"
-  project                   = "gm"
-  cluster_name              = each.value.cluster_name
-  vpc_id                    = each.value.vpc_id
-  public_subnet_ids         = each.value.public_subnets
-  private_subnet_ids        = each.value.private_subnets
-  services_config           = each.value.services
-  workers_config            = each.value.workers
-  container_image_uri       = var.stats_container_image
-  environment_variables     = each.value.env_vars
-  waf_web_acl_arn           = module.edge_routing.waf_web_acl_arn
-  amp_remote_write_endpoint = module.observability_security.amp_workspace_prometheus_endpoint
-  enable_canary_deployment  = false
+  environment                  = "perf-opt"
+  project                      = "gm"
+  cluster_name                 = each.value.cluster_name
+  vpc_id                       = each.value.vpc_id
+  public_subnet_ids            = each.value.public_subnets
+  private_subnet_ids           = each.value.private_subnets
+  services_config              = each.value.services
+  workers_config               = each.value.workers
+  container_image_uri          = coalesce(var.container_image, var.stats_container_image)
+  environment_variables        = each.value.env_vars
+  waf_web_acl_arn              = module.edge_routing.waf_web_acl_arn
+  amp_remote_write_endpoint    = module.observability_security.amp_workspace_prometheus_endpoint
+  enable_canary_deployment     = var.enable_canary_deployment
+  enable_appconfig             = true
+  enable_scheduled_scaling     = true
+  kms_jwt_es256_key_arn        = module.foundation.kms_jwt_signing_arn
+  kms_crypto_shredding_key_arn = module.foundation.kms_crypto_shredding_primary_arn
+  dynamodb_auth_table_arn      = module.valkey_dynamodb["api_1"].dynamodb_auth_table_name != "" ? "arn:aws:dynamodb:eu-central-1:${data.aws_caller_identity.current.account_id}:table/${module.valkey_dynamodb["api_1"].dynamodb_auth_table_name}" : ""
 }
 

@@ -481,6 +481,53 @@ resource "aws_iam_role_policy" "task_role_policy" {
           "secretsmanager:GetSecretValue"
         ]
         Resource = "*"
+      },
+      {
+        Sid    = "AllowAppConfigAccess"
+        Effect = "Allow"
+        Action = [
+          "appconfig:StartConfigurationSession",
+          "appconfig:GetLatestConfiguration",
+          "appconfig:GetConfiguration"
+        ]
+        Resource = "*"
+      },
+      {
+        Sid    = "AllowKMSCryptographicOperations"
+        Effect = "Allow"
+        Action = [
+          "kms:GetPublicKey",
+          "kms:Sign",
+          "kms:Verify",
+          "kms:Decrypt",
+          "kms:GenerateDataKey",
+          "kms:DescribeKey"
+        ]
+        Resource = "*"
+      },
+      {
+        Sid    = "AllowDynamoDBAuthSessionAccess"
+        Effect = "Allow"
+        Action = [
+          "dynamodb:GetItem",
+          "dynamodb:PutItem",
+          "dynamodb:UpdateItem",
+          "dynamodb:DeleteItem",
+          "dynamodb:Query",
+          "dynamodb:Scan",
+          "dynamodb:BatchGetItem",
+          "dynamodb:BatchWriteItem"
+        ]
+        Resource = "*"
+      },
+      {
+        Sid    = "AllowFirehoseStreaming"
+        Effect = "Allow"
+        Action = [
+          "firehose:PutRecord",
+          "firehose:PutRecordBatch"
+        ]
+        Resource = "*"
       }
     ]
   })
@@ -566,14 +613,20 @@ resource "aws_ecs_task_definition" "services" {
 
       environment = [
         for k, v in merge(var.environment_variables, {
-          SERVICE_ROLE                = each.key
-          SERVICE_PATH                = each.value.path
-          CLUSTER_NAME                = var.cluster_name
-          ENVIRONMENT                 = var.environment
-          AWS_REGION                  = data.aws_region.current.region
-          PORT                        = tostring(var.container_port)
-          OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:4317"
-          OTEL_SERVICE_NAME           = "${local.cluster_full_name}-${each.key}"
+          SERVICE_ROLE                 = each.key
+          SERVICE_PATH                 = each.value.path
+          CLUSTER_NAME                 = var.cluster_name
+          ENVIRONMENT                  = var.environment
+          AWS_REGION                   = data.aws_region.current.region
+          PORT                         = tostring(var.container_port)
+          OTEL_EXPORTER_OTLP_ENDPOINT  = "http://127.0.0.1:4317"
+          OTEL_SERVICE_NAME            = "${local.cluster_full_name}-${each.key}"
+          APPCONFIG_APPLICATION_ID     = var.enable_appconfig ? aws_appconfig_application.liveops[0].id : ""
+          APPCONFIG_ENVIRONMENT_ID     = var.enable_appconfig ? aws_appconfig_environment.liveops[0].environment_id : ""
+          APPCONFIG_PROFILE_ID         = var.enable_appconfig ? aws_appconfig_configuration_profile.runtime_config[0].configuration_profile_id : ""
+          KMS_JWT_KEY_ARN              = var.kms_jwt_es256_key_arn
+          KMS_CRYPTO_SHREDDING_KEY_ARN = var.kms_crypto_shredding_key_arn
+          DYNAMODB_AUTH_TABLE_ARN      = var.dynamodb_auth_table_arn
         }) : { name = k, value = v }
       ]
 
@@ -663,7 +716,7 @@ resource "aws_ecs_service" "services" {
   }
 
   lifecycle {
-    ignore_changes = [desired_count]
+    ignore_changes = [desired_count, task_definition, load_balancer]
   }
 
   tags = merge(local.common_tags, {
@@ -723,6 +776,43 @@ resource "aws_appautoscaling_policy" "services_alb_requests" {
     target_value       = each.value.rps_target * 60
     scale_in_cooldown  = 300
     scale_out_cooldown = 60
+  }
+}
+
+# Predictive Scheduled Scaling (Section 3.5: Pre-warm to 80% peak at 17:30 UTC / 18:30 CET, cooldown at 23:00 UTC)
+resource "aws_appautoscaling_scheduled_action" "services_prewarm" {
+  for_each = var.enable_scheduled_scaling ? {
+    for k, v in var.services_config : k => v
+    if k == "stats" || k == "auth"
+  } : {}
+
+  name               = "${local.cluster_full_name}-${each.key}-scheduled-prewarm"
+  service_namespace  = aws_appautoscaling_target.services[each.key].service_namespace
+  resource_id        = aws_appautoscaling_target.services[each.key].resource_id
+  scalable_dimension = aws_appautoscaling_target.services[each.key].scalable_dimension
+  schedule           = "cron(30 17 * * ? *)"
+  timezone           = "Europe/Warsaw"
+
+  scalable_target_action {
+    min_capacity = max(each.value.min, floor(each.value.max * 0.8))
+  }
+}
+
+resource "aws_appautoscaling_scheduled_action" "services_cooldown" {
+  for_each = var.enable_scheduled_scaling ? {
+    for k, v in var.services_config : k => v
+    if k == "stats" || k == "auth"
+  } : {}
+
+  name               = "${local.cluster_full_name}-${each.key}-scheduled-cooldown"
+  service_namespace  = aws_appautoscaling_target.services[each.key].service_namespace
+  resource_id        = aws_appautoscaling_target.services[each.key].resource_id
+  scalable_dimension = aws_appautoscaling_target.services[each.key].scalable_dimension
+  schedule           = "cron(0 23 * * ? *)"
+  timezone           = "Europe/Warsaw"
+
+  scalable_target_action {
+    min_capacity = each.value.min
   }
 }
 

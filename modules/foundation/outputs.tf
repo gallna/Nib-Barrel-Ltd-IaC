@@ -62,3 +62,13 @@ output "kms_crypto_shredding_dr_alias" {
   description = "Multi-Region KMS Crypto-Shredding replica key alias (eu-west-1)"
   value       = try(aws_kms_alias.crypto_shredding_dr_alias[0].name, aws_kms_alias.crypto_shredding_alias.name)
 }
+
+output "kms_jwt_signing_arn" {
+  description = "Asymmetric KMS key ARN for ES256 JWT signing and verification"
+  value       = aws_kms_key.jwt_signing.arn
+}
+
+output "kms_jwt_signing_alias" {
+  description = "Asymmetric KMS key alias for ES256 JWT signing and verification"
+  value       = aws_kms_alias.jwt_signing_alias.name
+}

@@ -151,3 +151,45 @@ variable "backup_tier" {
   description = "Backup tier tag value"
   default     = "critical-dr"
 }
+
+variable "kms_jwt_es256_key_arn" {
+  type        = string
+  description = "ARN of KMS Asymmetric Key for ES256 JWT Token Signing and Verification (ADR-006)"
+  default     = ""
+}
+
+variable "kms_crypto_shredding_key_arn" {
+  type        = string
+  description = "ARN of Multi-Region KMS key for Player PII Crypto-Shredding (GDPR Art. 17)"
+  default     = ""
+}
+
+variable "dynamodb_auth_table_arn" {
+  type        = string
+  description = "ARN of DynamoDB Auth sessions table for task role IAM policy"
+  default     = ""
+}
+
+variable "enable_appconfig" {
+  type        = bool
+  description = "Enable AWS AppConfig LiveOps configuration and Load Shedding management"
+  default     = true
+}
+
+variable "enable_scheduled_scaling" {
+  type        = bool
+  description = "Enable predictive scheduled scaling pre-warming (80% peak at 17:30 UTC per Section 3.5)"
+  default     = true
+}
+
+variable "canary_deployment_config_name" {
+  type        = string
+  description = "AWS CodeDeploy deployment configuration name for Canary deployments"
+  default     = "CodeDeployDefault.ECSCanary10Percent5Minutes"
+}
+
+variable "alb_test_listener_port" {
+  type        = number
+  description = "ALB port for CodeDeploy test traffic route"
+  default     = 8080
+}

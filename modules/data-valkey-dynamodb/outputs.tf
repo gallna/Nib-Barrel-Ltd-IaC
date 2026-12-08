@@ -23,6 +23,11 @@ output "payments_reconciliation_queue_url" {
   value       = aws_sqs_queue.payments.url
 }
 
+output "payments_reconciliation_queue_arn" {
+  description = "ARN of the /payments reconciliation SQS queue"
+  value       = aws_sqs_queue.payments.arn
+}
+
 output "dynamodb_auth_table_name" {
   description = "Name of the DynamoDB Auth sessions table"
   value       = var.create_auth_global_table ? aws_dynamodb_table.auth_sessions[0].name : ""

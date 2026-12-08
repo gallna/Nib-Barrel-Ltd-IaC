@@ -304,3 +304,30 @@ resource "aws_kms_alias" "crypto_shredding_dr_alias" {
   name          = "alias/${var.project}-${var.environment}-crypto-shredding"
   target_key_id = aws_kms_replica_key.crypto_shredding_dr[0].key_id
 }
+
+# 5. Asymmetric KMS Key for Stateless JWT (ES256 ECDSA P-256) Signing & Verification per ADR-006
+resource "aws_kms_key" "jwt_signing" {
+  #checkov:skip=CKV_AWS_7: Asymmetric KMS keys for signing/verification do not support automatic rotation in AWS KMS
+  description              = "Asymmetric KMS key for ES256 JWT token signing and verification in ${var.environment}"
+  deletion_window_in_days  = 30
+  customer_master_key_spec = "ECC_NIST_P256"
+  key_usage                = "SIGN_VERIFY"
+  policy                   = data.aws_iam_policy_document.kms_key_policy.json
+
+  tags = {
+    Name               = "${var.project}-${var.environment}-jwt-signing-es256"
+    Environment        = var.environment
+    ServiceDomain      = "platform"
+    ServicePath        = "shared"
+    OwnerSquad         = "security-iam"
+    DataClassification = "confidential"
+    BackupTier         = "critical-dr"
+    ManagedBy          = "opentofu"
+    StateLayer         = "00-foundation"
+  }
+}
+
+resource "aws_kms_alias" "jwt_signing_alias" {
+  name          = "alias/${var.project}-${var.environment}-jwt-signing"
+  target_key_id = aws_kms_key.jwt_signing.key_id
+}

@@ -31,3 +31,15 @@ variable "stats_container_image" {
   type        = string
   default     = "public.ecr.aws/ecs-sample-image/amazon-ecs-sample:latest"
 }
+
+variable "container_image" {
+  description = "URI obrazu kontenera dla 13 serwisów ECS oraz workerów."
+  type        = string
+  default     = "public.ecr.aws/ecs-sample-image/amazon-ecs-sample:latest"
+}
+
+variable "enable_canary_deployment" {
+  description = "Włączenie wdrożeń Canary przez AWS CodeDeploy."
+  type        = bool
+  default     = false
+}
