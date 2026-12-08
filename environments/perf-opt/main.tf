@@ -351,3 +351,107 @@ resource "aws_iam_role" "firehose_amp_role" {
     ]
   })
 }
+
+# ---------------------------------------------------------------------------------------------------------------------
+# 9. Compute Layer (03-compute-apps) - Milestone 3: Thin Vertical Slice (/stats)
+# ---------------------------------------------------------------------------------------------------------------------
+locals {
+  stats_slice_clusters = {
+    api_1 = {
+      cluster_name    = "api-1"
+      vpc_id          = module.vpc_core_gaming_primary.vpc_id
+      public_subnets  = module.vpc_core_gaming_primary.public_subnet_ids
+      private_subnets = module.vpc_core_gaming_primary.private_app_subnet_ids
+      services = {
+        # API #1 (Pythodorus 3): 21 527 Peak RPS on /stats (Min 24, Max 90 tasks, target 350 RPS/task)
+        stats = {
+          cpu        = 2048
+          memory     = 4096
+          min        = 24
+          max        = 90
+          rps_target = 350
+          path       = "/v1/stats/*"
+        }
+      }
+      workers = {
+        # Write-Behind SQS -> Aurora Batch Upsert (co 2 s, do 500 rekordów) per ADR-005
+        stats_batch_upsert = {
+          cpu              = 2048
+          memory           = 4096
+          min              = 6
+          max              = 20
+          sqs_queue_url    = module.valkey_dynamodb["api_1"].stats_sqs_queue_url
+          sqs_queue_arn    = module.valkey_dynamodb["api_1"].stats_sqs_queue_arn
+          batch_size       = 500
+          flush_window_sec = 2
+        }
+      }
+      env_vars = {
+        VALKEY_ENDPOINT       = module.valkey_dynamodb["api_1"].valkey_configuration_endpoint
+        RDS_PROXY_RW_ENDPOINT = module.aurora_global["api_1"].primary_rds_proxy_rw_endpoint
+        RDS_PROXY_RO_ENDPOINT = module.aurora_global["api_1"].primary_rds_proxy_ro_endpoint
+        STATS_SQS_URL         = module.valkey_dynamodb["api_1"].stats_sqs_queue_url
+        DB_SECRET_ARN         = module.aurora_global["api_1"].db_secret_arn
+        AMP_WORKSPACE_ID      = module.observability_security.amp_workspace_id
+      }
+    }
+    api_3 = {
+      cluster_name    = "api-3"
+      vpc_id          = module.vpc_core_gaming_primary.vpc_id
+      public_subnets  = module.vpc_core_gaming_primary.public_subnet_ids
+      private_subnets = module.vpc_core_gaming_primary.private_app_subnet_ids
+      services = {
+        # API #3 (Agrippa Mosa + Mosa 2): 15 353 Peak RPS on /stats (Min 18, Max 65 tasks, target 350 RPS/task)
+        stats = {
+          cpu        = 2048
+          memory     = 4096
+          min        = 18
+          max        = 65
+          rps_target = 350
+          path       = "/v1/stats/*"
+        }
+      }
+      workers = {
+        # Write-Behind SQS -> Aurora Batch Upsert (co 2 s, do 500 rekordów) per ADR-005
+        stats_batch_upsert = {
+          cpu              = 2048
+          memory           = 4096
+          min              = 4
+          max              = 16
+          sqs_queue_url    = module.valkey_dynamodb["api_3"].stats_sqs_queue_url
+          sqs_queue_arn    = module.valkey_dynamodb["api_3"].stats_sqs_queue_arn
+          batch_size       = 500
+          flush_window_sec = 2
+        }
+      }
+      env_vars = {
+        VALKEY_ENDPOINT       = module.valkey_dynamodb["api_3"].valkey_configuration_endpoint
+        RDS_PROXY_RW_ENDPOINT = module.aurora_global["api_3"].primary_rds_proxy_rw_endpoint
+        RDS_PROXY_RO_ENDPOINT = module.aurora_global["api_3"].primary_rds_proxy_ro_endpoint
+        STATS_SQS_URL         = module.valkey_dynamodb["api_3"].stats_sqs_queue_url
+        DB_SECRET_ARN         = module.aurora_global["api_3"].db_secret_arn
+        AMP_WORKSPACE_ID      = module.observability_security.amp_workspace_id
+      }
+    }
+  }
+}
+
+module "compute_ecs_stats_slice" {
+  for_each = local.stats_slice_clusters
+  source   = "../../modules/compute-ecs-fargate"
+
+  environment               = "perf-opt"
+  project                   = "gm"
+  cluster_name              = each.value.cluster_name
+  vpc_id                    = each.value.vpc_id
+  public_subnet_ids         = each.value.public_subnets
+  private_subnet_ids        = each.value.private_subnets
+  services_config           = each.value.services
+  workers_config            = each.value.workers
+  container_image_uri       = var.stats_container_image
+  environment_variables     = each.value.env_vars
+  waf_web_acl_arn           = module.edge_routing.waf_web_acl_arn
+  amp_remote_write_endpoint = module.observability_security.amp_workspace_prometheus_endpoint
+  enable_canary_deployment  = false
+}
+

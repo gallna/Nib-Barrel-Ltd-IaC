@@ -12,7 +12,7 @@ Wdrożenie realizowane jest etapowo (*Walking Skeleton* + wczesna walidacja DR i
 
 - [x] **M1: Fundamenty, Sieć/Edge, Service Quotas i Szkielet Observability** (`foundation`, `network-vpc`, `edge-routing`, szkielet `observability-security`, środowisko `perf-opt`)
 - [x] **M2: Warstwa Danych i DR Failover GameDay** (`data-aurora-global`, `data-valkey-dynamodb` + runbook weryfikacji RPO/RTO)
-- [ ] **M3: Thin Vertical Slice** (`/stats` na ECS Fargate ARM64 + test obciążeniowy 38,5–41,2k RPS)
+- [x] **M3: Thin Vertical Slice** (`compute-ecs-fargate` na ECS Fargate ARM64 Graviton + worker Batch Upsert + test obciążeniowy k6 dla 38,5–41,2k RPS)
 - [ ] **M4: Pełna Warstwa Compute i Canary** (13 serwisów w 5 klastrach, LiveOps AppConfig, CodeDeploy Canary)
 - [ ] **M5: Pełne Observability, Chaos Engineering (FIS) i Środowiska** (X-Ray Tail-Based Sampling, SLO Burn Rate, AWS FIS, spięcie `shared-services`, `dev`, `staging`, `perf-opt`, `prod`)
 
@@ -89,11 +89,38 @@ Architektura opiera się na sprawdzonych usługach zarządzanych AWS (*boring te
 ---
 
 ## 5. Kolejność wdrożenia warstw (Terraform)
-1. `modules/foundation` (KMS, IAM)
-2. `modules/network-vpc` (VPC, Endpoints)
-3. `modules/edge-routing` (Global Accelerator, ARC)
+1. `modules/foundation` (KMS, IAM, Service Quotas)
+2. `modules/network-vpc` (VPC, Endpoints, NAT GW)
+3. `modules/edge-routing` (Global Accelerator, Route 53 ARC, WAFv2)
 4. `modules/observability-security` (AMP, AMG, SNS)
-5. `modules/data-aurora-global` (Aurora Global DB, RDS Proxy)
-6. `modules/data-valkey-dynamodb` (Valkey, DynamoDB, SQS, BI Pipeline)
-7. Środowisko docelowe w `environments/perf-opt` (uruchom `terraform apply` tutaj)
+5. `modules/data-aurora-global` (Aurora Global DB, RDS Proxy RW/RO)
+6. `modules/data-valkey-dynamodb` (Valkey, DynamoDB, SQS Write-Behind, BI Pipeline)
+7. `modules/compute-ecs-fargate` (Klastry ECS, Fargate ARM64, ALB Path Routing, ADOT Sidecar, Autoscaling, Workery Batch Upsert)
+8. Środowisko docelowe w `environments/perf-opt` (gdzie moduły są orkiestrowane; uruchom `terraform apply` tutaj)
+
+---
+
+## 6. Instrukcja Uruchomienia Testu Obciążeniowego `/stats` (Milestone 3)
+
+Po zaaplikowaniu infrastruktury w środowisku `perf-opt` wykonaj poniższe kroki, aby zweryfikować zachowanie systemu pod obciążeniem **38,5k – 41,2k RPS** (oraz surge do **46 313 Peak RPS**):
+
+```bash
+# 1. Przejdź do katalogu środowiska i zweryfikuj wyjścia
+cd environments/perf-opt
+terraform output stats_slice_alb_dns_names
+
+# 2. Sprawdź dostępność endpointów health check
+API1_ALB=$(terraform output -json stats_slice_alb_dns_names | jq -r '.api_1')
+curl -i "http://${API1_ALB}/healthz"
+
+# 3. Uruchom test obciążeniowy k6 za pomocą dedykowanego runnera
+cd ../..
+./scripts/load-test/run-load-test.sh
+
+# 4. Monitoruj metryki w czasie rzeczywistym
+# Szczegółowa procedura, zapytania PromQL i progi akceptacji SLO p99 < 150 ms
+# znajdują się w dedykowanym runbooku:
+# docs/runbooks/load-testing-46k-rps.md
+```
+
 

@@ -25,3 +25,9 @@ variable "manage_default_security_group" {
   type        = bool
   default     = true
 }
+
+variable "stats_container_image" {
+  description = "URI obrazu kontenera dla serwisu /stats oraz workera batch upsert."
+  type        = string
+  default     = "public.ecr.aws/ecs-sample-image/amazon-ecs-sample:latest"
+}
