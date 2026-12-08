@@ -11,7 +11,7 @@ System został zaprojektowany dla skali **134M MAU** i szczytowego obciążenia 
 Wdrożenie realizowane jest etapowo (*Walking Skeleton* + wczesna walidacja DR i obciążenia 46,3k RPS przed budową pozostałych usług):
 
 - [x] **M1: Fundamenty, Sieć/Edge, Service Quotas i Szkielet Observability** (`foundation`, `network-vpc`, `edge-routing`, szkielet `observability-security`, środowisko `perf-opt`)
-- [ ] **M2: Warstwa Danych i DR Failover GameDay** (`data-aurora-global`, `data-valkey-dynamodb` + runbook weryfikacji RPO/RTO)
+- [x] **M2: Warstwa Danych i DR Failover GameDay** (`data-aurora-global`, `data-valkey-dynamodb` + runbook weryfikacji RPO/RTO)
 - [ ] **M3: Thin Vertical Slice** (`/stats` na ECS Fargate ARM64 + test obciążeniowy 38,5–41,2k RPS)
 - [ ] **M4: Pełna Warstwa Compute i Canary** (13 serwisów w 5 klastrach, LiveOps AppConfig, CodeDeploy Canary)
 - [ ] **M5: Pełne Observability, Chaos Engineering (FIS) i Środowiska** (X-Ray Tail-Based Sampling, SLO Burn Rate, AWS FIS, spięcie `shared-services`, `dev`, `staging`, `perf-opt`, `prod`)
@@ -85,3 +85,15 @@ Architektura opiera się na sprawdzonych usługach zarządzanych AWS (*boring te
 ├── scripts/                           # Narzędzia pomocnicze (testy DR GameDay, k6 load-tests, generator danych)
 ├── Makefile                           # Automatyzacja formatowania, walidacji i skanowania bezpieczeństwa
 └── README.md                          # Ten plik
+
+---
+
+## 5. Kolejność wdrożenia warstw (Terraform)
+1. `modules/foundation` (KMS, IAM)
+2. `modules/network-vpc` (VPC, Endpoints)
+3. `modules/edge-routing` (Global Accelerator, ARC)
+4. `modules/observability-security` (AMP, AMG, SNS)
+5. `modules/data-aurora-global` (Aurora Global DB, RDS Proxy)
+6. `modules/data-valkey-dynamodb` (Valkey, DynamoDB, SQS, BI Pipeline)
+7. Środowisko docelowe w `environments/perf-opt` (uruchom `terraform apply` tutaj)
+
