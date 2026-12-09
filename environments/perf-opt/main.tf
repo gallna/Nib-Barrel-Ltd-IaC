@@ -67,6 +67,7 @@ module "foundation" {
   environment           = "perf-opt"
   project               = "gm"
   create_organization   = false
+  enable_audit_logging  = false
   enable_service_quotas = var.enable_service_quotas
   enable_dr_replicas    = var.enable_dr_replicas
   github_org            = "Nib-Barrel-Ltd"
@@ -207,8 +208,9 @@ module "edge_routing" {
 module "observability_security" {
   source = "../../modules/observability-security"
 
-  environment              = "perf-opt"
-  enable_chaos_experiments = true
+  environment                 = "perf-opt"
+  enable_chaos_experiments    = true
+  enable_compliance_framework = var.enable_compliance_framework
 }
 
 # ---------------------------------------------------------------------------------------------------------------------

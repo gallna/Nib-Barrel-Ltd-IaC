@@ -153,11 +153,11 @@ cd ../prod && terraform init && terraform apply -var="enable_canary_deployment=t
 ### Milestone 6: Zautomatyzowany Nadzór ISO 27001 i WORM Log Archive
 
 ```bash
-# 1. Rozszerzenie modułu foundation o konta log-archive, security-tooling i SCP guardrails
+# 1. Rozszerzenie modułu foundation o konta log-archive, security-tooling, SCP guardrails, WORM S3 i CloudTrail
 cd environments/shared-services # lub konto Management
 terraform apply -target=module.foundation
 
-# 2. Aktywacja AWS Config Conformance Pack i Security Hub
+# 2. Aktywacja AWS Config Conformance Pack (ISO/IEC 27001:2022) i AWS Security Hub
 cd ../perf-opt
 terraform apply -target=module.observability_security -var="enable_compliance_framework=true"
 

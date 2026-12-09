@@ -16,6 +16,12 @@ variable "create_organization" {
   default     = true
 }
 
+variable "enable_audit_logging" {
+  type        = bool
+  description = "Whether to create centralized WORM S3 log archive and organizational CloudTrail"
+  default     = true
+}
+
 variable "account_list" {
   type        = map(string)
   description = "Map of AWS account logical names to root contact emails"
@@ -25,6 +31,15 @@ variable "account_list" {
     staging         = "staging@nib-barrel.internal"
     perf-opt        = "perf-opt@nib-barrel.internal"
     prod            = "prod@nib-barrel.internal"
+  }
+}
+
+variable "security_account_list" {
+  type        = map(string)
+  description = "Map of security AWS account logical names to root contact emails"
+  default = {
+    log-archive      = "log-archive@nib-barrel.internal"
+    security-tooling = "security-tooling@nib-barrel.internal"
   }
 }
 

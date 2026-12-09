@@ -43,3 +43,9 @@ variable "enable_canary_deployment" {
   type        = bool
   default     = false
 }
+
+variable "enable_compliance_framework" {
+  description = "Włączenie AWS Config Conformance Pack i Security Hub dla ciągłej zgodności ISO 27001."
+  type        = bool
+  default     = false
+}

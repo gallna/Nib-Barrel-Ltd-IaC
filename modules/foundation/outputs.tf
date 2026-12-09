@@ -15,7 +15,60 @@ output "gaming_ou_id" {
 
 output "account_ids" {
   description = "Map of AWS Account logical names to AWS Account IDs"
-  value       = var.create_organization ? { for k, v in aws_organizations_account.accounts : k => v.id } : {}
+  value = var.create_organization ? merge(
+    { for k, v in aws_organizations_account.accounts : k => v.id },
+    { for k, v in aws_organizations_account.security_accounts : k => v.id }
+  ) : {}
+}
+
+output "security_ou_id" {
+  description = "Security Organizational Unit ID"
+  value       = var.create_organization ? aws_organizations_organizational_unit.security_ou[0].id : null
+}
+
+output "log_archive_account_id" {
+  description = "AWS Account ID for dedicated log-archive audit vault"
+  value       = var.create_organization ? try(aws_organizations_account.security_accounts["log-archive"].id, null) : null
+}
+
+output "security_tooling_account_id" {
+  description = "AWS Account ID for dedicated security-tooling SOC/SRE account"
+  value       = var.create_organization ? try(aws_organizations_account.security_accounts["security-tooling"].id, null) : null
+}
+
+output "audit_guardrails_policy_id" {
+  description = "Service Control Policy ID for Security & Audit Guardrails"
+  value       = var.create_organization ? aws_organizations_policy.audit_guardrails[0].id : null
+}
+
+output "cloudtrail_kms_arn" {
+  description = "Dedicated KMS CMK ARN for central audit log encryption"
+  value       = var.enable_audit_logging ? aws_kms_key.cloudtrail_kms[0].arn : null
+}
+
+output "cloudtrail_kms_alias" {
+  description = "Dedicated KMS CMK alias for central audit log encryption"
+  value       = var.enable_audit_logging ? aws_kms_alias.cloudtrail_kms_alias[0].name : null
+}
+
+output "log_archive_bucket_id" {
+  description = "Central WORM S3 Log Archive bucket ID with Object Lock compliance retention"
+  value       = var.enable_audit_logging ? aws_s3_bucket.log_archive[0].id : null
+}
+
+output "log_archive_bucket_arn" {
+  description = "Central WORM S3 Log Archive bucket ARN with Object Lock compliance retention"
+  value       = var.enable_audit_logging ? aws_s3_bucket.log_archive[0].arn : null
+}
+
+output "organization_trail_arn" {
+  description = "Organizational Multi-Region AWS CloudTrail ARN"
+  value       = var.enable_audit_logging ? aws_cloudtrail.organization_trail[0].arn : null
+}
+
+output "organization_trail_name" {
+  description = "Organizational Multi-Region AWS CloudTrail name"
+  value       = var.enable_audit_logging ? aws_cloudtrail.organization_trail[0].name : null
 }
 
 output "cicd_role_arn" {

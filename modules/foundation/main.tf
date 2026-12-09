@@ -46,7 +46,10 @@ resource "aws_organizations_organization" "org" {
   feature_set = "ALL"
   aws_service_access_principals = [
     "cloudtrail.amazonaws.com",
-    "servicequotas.amazonaws.com"
+    "servicequotas.amazonaws.com",
+    "config.amazonaws.com",
+    "securityhub.amazonaws.com",
+    "s3.amazonaws.com"
   ]
 }
 
@@ -74,7 +77,45 @@ resource "aws_organizations_account" "accounts" {
   }
 }
 
-# 2. Service Control Policy (SCP) restricting regions to EU (eu-central-1, eu-west-1)
+resource "aws_organizations_organizational_unit" "security_ou" {
+  count     = var.create_organization ? 1 : 0
+  name      = "Security-OU"
+  parent_id = aws_organizations_organization.org[0].roots[0].id
+
+  tags = {
+    Environment        = "audit"
+    ServiceDomain      = "platform"
+    ServicePath        = "shared"
+    OwnerSquad         = "observability-sre"
+    DataClassification = "confidential"
+    BackupTier         = "critical-dr"
+    ManagedBy          = "opentofu"
+    StateLayer         = "00-foundation"
+    ComplianceScope    = "iso27001"
+  }
+}
+
+resource "aws_organizations_account" "security_accounts" {
+  for_each  = var.create_organization ? var.security_account_list : {}
+  name      = "${var.project}-${each.key}"
+  email     = each.value
+  parent_id = aws_organizations_organizational_unit.security_ou[0].id
+
+  tags = {
+    Environment        = "audit"
+    ServiceDomain      = "platform"
+    ServicePath        = "shared"
+    OwnerSquad         = "observability-sre"
+    DataClassification = "confidential"
+    BackupTier         = "critical-dr"
+    ManagedBy          = "opentofu"
+    StateLayer         = "00-foundation"
+    ComplianceScope    = "iso27001"
+  }
+}
+
+# 2. Service Control Policies (SCPs)
+# 2.1 Geographic Boundary: Restrict regions to EU (eu-central-1, eu-west-1)
 resource "aws_organizations_policy" "eu_region_restriction" {
   count       = var.create_organization ? 1 : 0
   name        = "EURegionRestrictionSCP"
@@ -131,6 +172,88 @@ resource "aws_organizations_policy_attachment" "scp_attachment" {
   count     = var.create_organization ? 1 : 0
   policy_id = aws_organizations_policy.eu_region_restriction[0].id
   target_id = aws_organizations_organizational_unit.gaming_ou[0].id
+}
+
+# 2.2 Security & Audit Guardrails: Protect CloudTrail, Config, enforce S3 Block Public Access, and prevent leaving org
+resource "aws_organizations_policy" "audit_guardrails" {
+  count       = var.create_organization ? 1 : 0
+  name        = "SecurityAuditGuardrailsSCP"
+  description = "Guarantees audit logging integrity, enforces S3 block public access, and prevents leaving the organization per ISO 27001 / ADR-012"
+  type        = "SERVICE_CONTROL_POLICY"
+
+  content = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid    = "ProtectAuditLogging"
+        Effect = "Deny"
+        Action = [
+          "cloudtrail:DeleteTrail",
+          "cloudtrail:StopLogging",
+          "cloudtrail:UpdateTrail",
+          "config:DeleteConfigRule",
+          "config:DeleteConfigurationRecorder",
+          "config:DeleteDeliveryChannel",
+          "config:DeleteConformancePack",
+          "config:StopConfigurationRecorder"
+        ]
+        Resource = "*"
+      },
+      {
+        Sid    = "PreventLeavingOrganization"
+        Effect = "Deny"
+        Action = [
+          "organizations:LeaveOrganization"
+        ]
+        Resource = "*"
+      },
+      {
+        Sid    = "DenyDisablingS3PublicAccessBlock"
+        Effect = "Deny"
+        Action = [
+          "s3:DeleteAccountPublicAccessBlock",
+          "s3:DeleteBucketPublicAccessBlock"
+        ]
+        Resource = "*"
+      },
+      {
+        Sid    = "DenyPublicS3BucketAcls"
+        Effect = "Deny"
+        Action = [
+          "s3:PutBucketAcl",
+          "s3:PutObjectAcl"
+        ]
+        Resource = "*"
+        Condition = {
+          StringEquals = {
+            "s3:x-amz-acl" = [
+              "public-read",
+              "public-read-write",
+              "authenticated-read"
+            ]
+          }
+        }
+      }
+    ]
+  })
+
+  tags = {
+    Environment        = var.environment
+    ServiceDomain      = "platform"
+    ServicePath        = "shared"
+    OwnerSquad         = "observability-sre"
+    DataClassification = "confidential"
+    BackupTier         = "critical-dr"
+    ManagedBy          = "opentofu"
+    StateLayer         = "00-foundation"
+    ComplianceScope    = "iso27001"
+  }
+}
+
+resource "aws_organizations_policy_attachment" "audit_guardrails_root" {
+  count     = var.create_organization ? 1 : 0
+  policy_id = aws_organizations_policy.audit_guardrails[0].id
+  target_id = aws_organizations_organization.org[0].roots[0].id
 }
 
 # 3. IAM OIDC Provider for CI/CD (GitHub Actions)

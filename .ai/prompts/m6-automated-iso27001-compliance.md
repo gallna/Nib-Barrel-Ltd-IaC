@@ -32,6 +32,8 @@ Przeczytaj TYLKO poniższe pliki z repozytorium:
 4. **Weryfikacja i Narzędzia Operacyjne:**
    - Zweryfikuj zgodność z runbookiem [`docs/runbooks/iso27001-audit-evidence-extraction.md`](../../docs/runbooks/iso27001-audit-evidence-extraction.md).
    - Uruchom lokalną walidację (`make fmt`, `make validate`, `tflint`, `checkov`).
+5. zaktualizuj Komendy Wykonawcze terraform w sekcji "Milestone 6" [docs/runbooks/milestones-deployment-guide.md](../../docs/runbooks/milestones-deployment-guide.md) jeśli potrzeba.
+
 
 ### Reguły wykonania
 - Nie psuj Developer Experience: inżynierowie w `dev` i `perf-opt` muszą zachować pełną swobodę działania; guardrails chronią wyłącznie fundamenty audytowe.
