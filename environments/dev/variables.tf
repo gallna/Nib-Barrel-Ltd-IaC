@@ -44,3 +44,8 @@ variable "enable_compliance_framework" {
   type        = bool
   default     = false
 }
+variable "aws_gateway_endpoint" {
+  description = "Base URL of the AWS Emulator"
+  type        = string
+  default     = "https://127.0.0.1:9297"
+}

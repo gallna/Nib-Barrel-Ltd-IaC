@@ -4,8 +4,8 @@
 data "aws_caller_identity" "current" {}
 
 locals {
-  prefix     = "valkey-${var.environment}-${var.api_key}"
-  sqs_prefix = "sqs-${var.environment}-${var.api_key}"
+  prefix     = "valkey-${var.environment}-${replace(var.api_key, "_", "-")}"
+  sqs_prefix = "sqs-${var.environment}-${replace(var.api_key, "_", "-")}"
 }
 
 data "aws_subnet" "first" {
@@ -53,6 +53,10 @@ resource "aws_elasticache_replication_group" "valkey" {
 
   num_node_groups         = var.valkey_shards
   replicas_per_node_group = var.valkey_replicas_per_shard
+
+  lifecycle {
+    ignore_changes = [port]
+  }
 }
 
 # -----------------------------------------------------------------------------
@@ -118,7 +122,6 @@ resource "aws_dynamodb_table" "auth_sessions" {
   # Hardcoding eu-west-1 for the replica as per docs
   replica {
     region_name = "eu-west-1"
-    kms_key_arn = var.kms_key_arn
   }
 }
 
@@ -140,7 +143,6 @@ resource "aws_dynamodb_table" "player_encryption_keys" {
 
   replica {
     region_name = "eu-west-1"
-    kms_key_arn = var.kms_key_arn
   }
 }
 

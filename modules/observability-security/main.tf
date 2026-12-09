@@ -154,7 +154,7 @@ resource "aws_synthetics_canary" "api_test" {
   artifact_s3_location = "s3://gm-${var.environment}-canary-artifacts-${data.aws_caller_identity.current.account_id}/"
   execution_role_arn   = aws_iam_role.canary_role.arn
   handler              = "exports.handler"
-  zip_file             = "canary_dummy.zip"
+  zip_file             = "${path.module}/canary_dummy.zip"
   runtime_version      = "syn-nodejs-puppeteer-3.8"
 
   schedule {
@@ -213,8 +213,9 @@ resource "aws_fis_experiment_template" "az_blackhole" {
     name           = "target-subnets"
     resource_type  = "aws:ec2:subnet"
     selection_mode = "ALL"
-    parameters = {
-      tags = "Name=gm-${var.environment}-*"
+    resource_tag {
+      key   = "Environment"
+      value = var.environment
     }
   }
 

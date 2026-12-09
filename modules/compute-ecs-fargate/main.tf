@@ -719,6 +719,11 @@ resource "aws_ecs_service" "services" {
     ignore_changes = [desired_count, task_definition, load_balancer]
   }
 
+  depends_on = [
+    aws_lb_listener.http,
+    aws_lb_listener_rule.services
+  ]
+
   tags = merge(local.common_tags, {
     Name        = "${local.cluster_full_name}-${each.key}"
     ServiceRole = each.key

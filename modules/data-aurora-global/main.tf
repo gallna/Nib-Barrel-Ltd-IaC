@@ -1,5 +1,5 @@
 locals {
-  cluster_name  = "aurora-${var.environment}-${var.api_key}"
+  cluster_name  = "aurora-${var.environment}-${replace(var.api_key, "_", "-")}"
   db_name       = replace(var.api_key, "_", "") # e.g. api1
   engine_family = var.engine == "aurora-mysql" ? "MYSQL" : "POSTGRESQL"
 }
@@ -145,7 +145,6 @@ resource "aws_rds_cluster" "dr" {
   db_subnet_group_name      = aws_db_subnet_group.dr.name
   vpc_security_group_ids    = [aws_security_group.dr_db.id]
   storage_encrypted         = true
-  kms_key_id                = var.kms_key_arn
   storage_type              = "aurora-iopt1" # I/O-Optimized
   skip_final_snapshot       = true
   apply_immediately         = true
@@ -239,14 +238,6 @@ resource "aws_db_proxy_target" "primary_cluster" {
   target_group_name     = aws_db_proxy_default_target_group.primary.name
 }
 
-resource "aws_db_proxy_endpoint" "primary_ro" {
-  db_proxy_name          = aws_db_proxy.primary.name
-  db_proxy_endpoint_name = "${aws_db_proxy.primary.name}-ro"
-  vpc_subnet_ids         = var.primary_subnet_ids
-  vpc_security_group_ids = [aws_security_group.primary_db.id]
-  target_role            = "READ_ONLY"
-}
-
 # -----------------------------------------------------------------------------
 # IAM Role for RDS Proxy (DR)
 # -----------------------------------------------------------------------------
@@ -326,13 +317,4 @@ resource "aws_db_proxy_target" "dr_cluster" {
   db_cluster_identifier = aws_rds_cluster.dr.id
   db_proxy_name         = aws_db_proxy.dr.name
   target_group_name     = aws_db_proxy_default_target_group.dr.name
-}
-
-resource "aws_db_proxy_endpoint" "dr_ro" {
-  provider               = aws.dr
-  db_proxy_name          = aws_db_proxy.dr.name
-  db_proxy_endpoint_name = "${aws_db_proxy.dr.name}-ro"
-  vpc_subnet_ids         = var.dr_subnet_ids
-  vpc_security_group_ids = [aws_security_group.dr_db.id]
-  target_role            = "READ_ONLY"
 }

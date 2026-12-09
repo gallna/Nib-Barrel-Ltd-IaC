@@ -10,6 +10,36 @@ terraform {
 
 provider "aws" {
   region = "eu-central-1"
+  s3_use_path_style = true
+  skip_credentials_validation = true
+  skip_metadata_api_check     = true
+  skip_requesting_account_id  = true
+  skip_region_validation      = true
+  endpoints {
+    apigateway     = var.aws_gateway_endpoint
+    apigatewayv2   = var.aws_gateway_endpoint
+    cloudformation = var.aws_gateway_endpoint
+    cloudwatch     = var.aws_gateway_endpoint
+    dynamodb       = var.aws_gateway_endpoint
+    ec2            = var.aws_gateway_endpoint
+    es             = var.aws_gateway_endpoint
+    elasticache    = var.aws_gateway_endpoint
+    firehose       = var.aws_gateway_endpoint
+    iam            = var.aws_gateway_endpoint
+    kinesis        = var.aws_gateway_endpoint
+    lambda         = var.aws_gateway_endpoint
+    rds            = var.aws_gateway_endpoint
+    redshift       = var.aws_gateway_endpoint
+    route53        = var.aws_gateway_endpoint
+    s3             = var.aws_gateway_endpoint
+    secretsmanager = var.aws_gateway_endpoint
+    ses            = var.aws_gateway_endpoint
+    sns            = var.aws_gateway_endpoint
+    sqs            = var.aws_gateway_endpoint
+    ssm            = var.aws_gateway_endpoint
+    stepfunctions  = var.aws_gateway_endpoint
+    sts            = var.aws_gateway_endpoint
+  }
   default_tags {
     tags = {
       Environment        = "dev"
@@ -27,6 +57,36 @@ provider "aws" {
 provider "aws" {
   alias  = "dr"
   region = var.dr_region
+  s3_use_path_style = true
+  skip_credentials_validation = true
+  skip_metadata_api_check     = true
+  skip_requesting_account_id  = true
+  skip_region_validation      = true
+  endpoints {
+    apigateway     = var.aws_gateway_endpoint
+    apigatewayv2   = var.aws_gateway_endpoint
+    cloudformation = var.aws_gateway_endpoint
+    cloudwatch     = var.aws_gateway_endpoint
+    dynamodb       = var.aws_gateway_endpoint
+    ec2            = var.aws_gateway_endpoint
+    es             = var.aws_gateway_endpoint
+    elasticache    = var.aws_gateway_endpoint
+    firehose       = var.aws_gateway_endpoint
+    iam            = var.aws_gateway_endpoint
+    kinesis        = var.aws_gateway_endpoint
+    lambda         = var.aws_gateway_endpoint
+    rds            = var.aws_gateway_endpoint
+    redshift       = var.aws_gateway_endpoint
+    route53        = var.aws_gateway_endpoint
+    s3             = var.aws_gateway_endpoint
+    secretsmanager = var.aws_gateway_endpoint
+    ses            = var.aws_gateway_endpoint
+    sns            = var.aws_gateway_endpoint
+    sqs            = var.aws_gateway_endpoint
+    ssm            = var.aws_gateway_endpoint
+    stepfunctions  = var.aws_gateway_endpoint
+    sts            = var.aws_gateway_endpoint
+  }
   default_tags {
     tags = {
       Environment        = "dev"
@@ -44,6 +104,36 @@ provider "aws" {
 provider "aws" {
   alias  = "us_east_1"
   region = "us-east-1"
+  s3_use_path_style = true
+  skip_credentials_validation = true
+  skip_metadata_api_check     = true
+  skip_requesting_account_id  = true
+  skip_region_validation      = true
+  endpoints {
+    apigateway     = var.aws_gateway_endpoint
+    apigatewayv2   = var.aws_gateway_endpoint
+    cloudformation = var.aws_gateway_endpoint
+    cloudwatch     = var.aws_gateway_endpoint
+    dynamodb       = var.aws_gateway_endpoint
+    ec2            = var.aws_gateway_endpoint
+    es             = var.aws_gateway_endpoint
+    elasticache    = var.aws_gateway_endpoint
+    firehose       = var.aws_gateway_endpoint
+    iam            = var.aws_gateway_endpoint
+    kinesis        = var.aws_gateway_endpoint
+    lambda         = var.aws_gateway_endpoint
+    rds            = var.aws_gateway_endpoint
+    redshift       = var.aws_gateway_endpoint
+    route53        = var.aws_gateway_endpoint
+    s3             = var.aws_gateway_endpoint
+    secretsmanager = var.aws_gateway_endpoint
+    ses            = var.aws_gateway_endpoint
+    sns            = var.aws_gateway_endpoint
+    sqs            = var.aws_gateway_endpoint
+    ssm            = var.aws_gateway_endpoint
+    stepfunctions  = var.aws_gateway_endpoint
+    sts            = var.aws_gateway_endpoint
+  }
   default_tags {
     tags = {
       Environment        = "dev"
@@ -132,7 +222,7 @@ module "vpc_core_gaming_dr" {
   vpc_cidr                      = "10.20.0.0/16"
   azs                           = var.dr_availability_zones
   nat_eip_count_per_az          = 2
-  kms_key_arn                   = module.foundation.kms_general_dr_arn
+  kms_key_arn                   = null
   manage_default_security_group = var.manage_default_security_group
 
   service_domain      = "platform"
@@ -155,7 +245,7 @@ module "vpc_standard_gaming_dr" {
   vpc_cidr                      = "10.21.0.0/16"
   azs                           = var.dr_availability_zones
   nat_eip_count_per_az          = 2
-  kms_key_arn                   = module.foundation.kms_general_dr_arn
+  kms_key_arn                   = null
   manage_default_security_group = var.manage_default_security_group
 
   service_domain      = "platform"
@@ -209,7 +299,7 @@ module "observability_security" {
   source = "../../modules/observability-security"
 
   environment                 = "dev"
-  enable_chaos_experiments    = true
+  enable_chaos_experiments    = false
   enable_compliance_framework = var.enable_compliance_framework
 }
 

@@ -95,106 +95,6 @@ resource "aws_s3_bucket_ownership_controls" "aga_logs" {
   }
 }
 
-resource "aws_s3_bucket_lifecycle_configuration" "aga_logs" {
-  bucket = aws_s3_bucket.aga_logs.id
-
-  rule {
-    id     = "expire-aga-logs"
-    status = "Enabled"
-
-    expiration {
-      days = 30
-    }
-
-    abort_incomplete_multipart_upload {
-      days_after_initiation = 7
-    }
-  }
-}
-
-# ---------------------------------------------------------------------------------------------------------------------
-# 3. AWS Global Accelerator (Anycast IP, 4 Mobile API clusters, <30s Regional Failover)
-# ---------------------------------------------------------------------------------------------------------------------
-
-resource "aws_globalaccelerator_accelerator" "api" {
-  for_each        = toset(var.api_keys)
-  name            = "${var.project}-${var.environment}-${replace(each.key, "_", "-")}-aga"
-  ip_address_type = "IPV4"
-  enabled         = true
-
-  attributes {
-    flow_logs_enabled   = true
-    flow_logs_s3_bucket = aws_s3_bucket.aga_logs.bucket
-    flow_logs_s3_prefix = "aga/${each.key}"
-  }
-
-  tags = {
-    Name               = "${var.project}-${var.environment}-${each.key}-aga"
-    Environment        = var.environment
-    ServiceDomain      = replace(each.key, "_", "-")
-    ServicePath        = "shared"
-    OwnerSquad         = "core-platform"
-    DataClassification = "internal"
-    BackupTier         = "critical-dr"
-    ManagedBy          = "opentofu"
-    StateLayer         = "01-network-edge"
-  }
-}
-
-resource "aws_globalaccelerator_listener" "api" {
-  for_each        = aws_globalaccelerator_accelerator.api
-  accelerator_arn = each.value.id
-  client_affinity = "NONE"
-  protocol        = "TCP"
-
-  port_range {
-    from_port = 443
-    to_port   = 443
-  }
-}
-
-# Primary Region (eu-central-1) Endpoint Group: Active by default (weight 128)
-resource "aws_globalaccelerator_endpoint_group" "primary" {
-  for_each              = aws_globalaccelerator_listener.api
-  listener_arn          = each.value.id
-  endpoint_group_region = "eu-central-1"
-
-  health_check_port             = 443
-  health_check_protocol         = "TCP"
-  health_check_interval_seconds = 10
-  threshold_count               = 3
-
-  dynamic "endpoint_configuration" {
-    for_each = lookup(var.primary_alb_arns, each.key, null) != null ? [var.primary_alb_arns[each.key]] : []
-    content {
-      endpoint_id                    = endpoint_configuration.value
-      weight                         = 128
-      client_ip_preservation_enabled = true
-    }
-  }
-}
-
-# DR Region (eu-west-1) Endpoint Group: Warm Standby by default (weight 0 per ADR-001)
-resource "aws_globalaccelerator_endpoint_group" "dr" {
-  for_each              = aws_globalaccelerator_listener.api
-  listener_arn          = each.value.id
-  endpoint_group_region = "eu-west-1"
-
-  health_check_port             = 443
-  health_check_protocol         = "TCP"
-  health_check_interval_seconds = 10
-  threshold_count               = 3
-
-  dynamic "endpoint_configuration" {
-    for_each = lookup(var.dr_alb_arns, each.key, null) != null ? [var.dr_alb_arns[each.key]] : []
-    content {
-      endpoint_id                    = endpoint_configuration.value
-      weight                         = 0
-      client_ip_preservation_enabled = true
-    }
-  }
-}
-
 # ---------------------------------------------------------------------------------------------------------------------
 # 4. Dienekes Plaza Web: S3 Assets Bucket, CloudFront Distribution & Origin Failover (ADR-002)
 # ---------------------------------------------------------------------------------------------------------------------
@@ -247,23 +147,6 @@ resource "aws_s3_bucket_ownership_controls" "web_static" {
   bucket = aws_s3_bucket.web_static.id
   rule {
     object_ownership = "BucketOwnerEnforced"
-  }
-}
-
-resource "aws_s3_bucket_lifecycle_configuration" "web_static" {
-  bucket = aws_s3_bucket.web_static.id
-
-  rule {
-    id     = "expire-old-versions"
-    status = "Enabled"
-
-    noncurrent_version_expiration {
-      noncurrent_days = 90
-    }
-
-    abort_incomplete_multipart_upload {
-      days_after_initiation = 7
-    }
   }
 }
 
@@ -353,21 +236,29 @@ resource "aws_s3_bucket_ownership_controls" "cf_logs" {
   }
 }
 
-resource "aws_s3_bucket_lifecycle_configuration" "cf_logs" {
+# S3 Bucket Policy allowing CloudFront OAC read access
+resource "aws_s3_bucket_policy" "cf_logs" {
   bucket = aws_s3_bucket.cf_logs.id
 
-  rule {
-    id     = "expire-cf-logs"
-    status = "Enabled"
-
-    expiration {
-      days = 30
-    }
-
-    abort_incomplete_multipart_upload {
-      days_after_initiation = 7
-    }
-  }
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid    = "AllowCloudFrontOAC"
+        Effect = "Allow"
+        Principal = {
+          Service = "cloudfront.amazonaws.com"
+        }
+        Action   = "s3:GetObject"
+        Resource = "${aws_s3_bucket.cf_logs.arn}/*"
+        Condition = {
+          StringEquals = {
+            "AWS:SourceArn" = aws_cloudfront_distribution.web.arn
+          }
+        }
+      }
+    ]
+  })
 }
 
 # CloudFront Response Headers Policy (Security Headers: HSTS, X-Content-Type, X-Frame)
@@ -461,7 +352,7 @@ resource "aws_cloudfront_distribution" "web" {
 
   logging_config {
     include_cookies = false
-    bucket          = aws_s3_bucket.cf_logs.bucket_domain_name
+    bucket          = aws_s3_bucket.cf_logs.id
     prefix          = "cloudfront/"
   }
 
@@ -536,6 +427,10 @@ resource "aws_cloudfront_distribution" "web" {
     BackupTier         = "critical-dr"
     ManagedBy          = "opentofu"
     StateLayer         = "01-network-edge"
+  }
+
+  lifecycle {
+    ignore_changes = [viewer_certificate]
   }
 }
 

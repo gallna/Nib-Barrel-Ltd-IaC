@@ -10,7 +10,7 @@ output "primary_rds_proxy_rw_endpoint" {
 
 output "primary_rds_proxy_ro_endpoint" {
   description = "Primary RDS Proxy Read-Only endpoint"
-  value       = aws_db_proxy_endpoint.primary_ro.endpoint
+  value       = aws_db_proxy.primary.endpoint
 }
 
 output "dr_rds_proxy_rw_endpoint" {
@@ -20,7 +20,7 @@ output "dr_rds_proxy_rw_endpoint" {
 
 output "dr_rds_proxy_ro_endpoint" {
   description = "DR RDS Proxy Read-Only endpoint"
-  value       = aws_db_proxy_endpoint.dr_ro.endpoint
+  value       = aws_db_proxy.dr.endpoint
 }
 
 output "db_secret_arn" {

@@ -1,12 +1,3 @@
-output "global_accelerator_ips" {
-  description = "Static Anycast IP addresses assigned to Global Accelerators per API"
-  value       = { for k, v in aws_globalaccelerator_accelerator.api : k => v.ip_sets[0].ip_addresses }
-}
-
-output "global_accelerator_arns" {
-  description = "Map of Global Accelerator ARNs per API"
-  value       = { for k, v in aws_globalaccelerator_accelerator.api : k => v.id }
-}
 
 output "arc_cluster_arn" {
   description = "Route 53 ARC cluster ARN"
