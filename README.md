@@ -6,7 +6,7 @@ System został zaprojektowany dla skali **134M MAU** i szczytowego obciążenia 
 
 ---
 
-## 1. Status Realizacji Projektu (Roadmap M1–M5)
+## 1. Status Realizacji Projektu (Roadmap M1–M6)
 
 Wdrożenie realizowane jest etapowo (*Walking Skeleton* + wczesna walidacja DR i obciążenia 46,3k RPS przed budową pozostałych usług):
 
@@ -15,6 +15,7 @@ Wdrożenie realizowane jest etapowo (*Walking Skeleton* + wczesna walidacja DR i
 - [x] **M3: Thin Vertical Slice** (`compute-ecs-fargate` na ECS Fargate ARM64 Graviton + worker Batch Upsert + test obciążeniowy k6 dla 38,5–41,2k RPS)
 - [x] **M4: Pełna Warstwa Compute i Canary** (13 odizolowanych serwisów w 5 klastrach ECS Fargate ARM64, LiveOps AppConfig, workery Transactional Outbox i rekoncyliacji 3rd-party, autoskalowanie do 273 zadań i wdrożenia CodeDeploy Canary z automatycznym rollbackiem)
 - [x] **M5: Pełne Observability, Chaos Engineering (FIS) i Środowiska** (X-Ray Tail-Based Sampling, SLO Burn Rate, AWS FIS, spięcie `shared-services`, `dev`, `staging`, `perf-opt`, `prod`)
+- [ ] **M6: Zautomatyzowany Nadzór Zgodności ISO 27001 i WORM Log Archive** (konta `log-archive` i `security-tooling`, S3 Object Lock w trybie Compliance 365 dni, SCP chroniące logi i S3, AWS Config Conformance Pack ISO 27001, AWS Security Hub)
 
 ---
 
@@ -67,20 +68,22 @@ Architektura opiera się na sprawdzonych usługach zarządzanych AWS (*boring te
 │   │   └── module-contracts.md        # Kontrakty wejść/wyjść modułów oraz podział warstw stanu
 │   ├── governance/
 │   │   ├── cidr-plan.md               # Plan adresacji IPAM (/16 per VPC) dla wszystkich kont AWS
-│   │   └── tagging-policy.md          # Obowiązkowe tagi i konwencja nazewnictwa zasobów
+│   │   ├── tagging-policy.md          # Obowiązkowe tagi i konwencja nazewnictwa zasobów
+│   │   └── iso27001-compliance-framework.md # Ramy zgodności ISO 27001:2022 i Macierz SoA
 │   ├── adr/
-│   │   └── ADR-001.md ... ADR-011.md  # Rejestr Decyzji Architektonicznych (Architecture Decision Records)
-│   └── runbooks/                      # Trwałe procedury operacyjne SRE (M1–M5, DR GameDay, Load Test, FIS Go-Live)
+│   │   └── ADR-001.md ... ADR-012.md  # Rejestr Decyzji Architektonicznych (Architecture Decision Records)
+│   └── runbooks/                      # Trwałe procedury operacyjne SRE (M1–M6, DR GameDay, Load Test, FIS Go-Live)
 │       ├── m1-foundation-network-observability.md  # [M1] Fundamenty, sieć, edge, limity i monitoring
 │       ├── dr-failover-gameday.md                  # [M2] Warstwa danych i weryfikacja RPO/RTO
 │       ├── load-testing-46k-rps.md                 # [M3/M4] Wycinek /stats oraz pełny pik 46,3k RPS z Canary
 │       ├── chaos-fis-and-go-live-checklist.md      # [M5] Scenariusze FIS, X-Ray i bramka PRR
+│       ├── iso27001-audit-evidence-extraction.md   # [M6] Pozyskiwanie dowodów ISO 27001 i WORM S3 Object Lock
 │       └── milestones-deployment-guide.md          # Przewodnik wdrożeniowy end-to-end krok po kroku
 ├── modules/                           # Reużywalne moduły OpenTofu / Terraform
-│   ├── foundation/                    # [M1/M4] AWS Organizations, SCP, Multi-Region KMS, ES256 JWT, Service Quotas
+│   ├── foundation/                    # [M1/M4/M6] AWS Organizations, SCP, Multi-Region KMS, ES256 JWT, Service Quotas
 │   ├── network-vpc/                   # [M1] VPC /16 (core-gaming, standard-gaming), 3 AZ, 9 podsieci, NAT, Endpoints
 │   ├── edge-routing/                  # [M1] Global Accelerator, Route 53 ARC, CloudFront, AWS WAFv2
-│   ├── observability-security/        # [M1/M5] AMP, AMG, SNS, X-Ray Tail-Based Sampling, SLO Burn Rate, FIS
+│   ├── observability-security/        # [M1/M5/M6] AMP, AMG, SNS, X-Ray, SLO Burn Rate, FIS, Config, Security Hub
 │   ├── data-aurora-global/            # [M2] Aurora Global Database (PG/MySQL), I/O-Optimized, RDS Proxy
 │   ├── data-valkey-dynamodb/          # [M2/M4] ElastiCache Valkey, DynamoDB Global Tables, SQS Write-Behind & Reconciliation
 │   └── compute-ecs-fargate/           # [M3/M4] Klastry ECS, Fargate ARM64, ALB Routing, AppConfig LiveOps, CodeDeploy Canary
@@ -175,6 +178,21 @@ terraform validate
   cd ../staging && terraform init && terraform apply -auto-approve
   cd ../prod && terraform init && terraform apply -var="enable_canary_deployment=true" -auto-approve
   ```
+
+### Krok 6 — Milestone 6 (M6): Zautomatyzowany Nadzór ISO 27001 i WORM Log Archive
+- **Moduły:** `modules/foundation` (konta `log-archive` i `security-tooling`, SCP guardrails), `modules/observability-security` (AWS Config Conformance Pack ISO 27001, AWS Security Hub)
+- **Runbook operacyjny:** [`docs/runbooks/iso27001-audit-evidence-extraction.md`](docs/runbooks/iso27001-audit-evidence-extraction.md)
+- **Polecenie wdrożenia:**
+  ```bash
+  # 1. Rozszerzenie organizacji o konta bezpieczeństwa i guardrails SCP
+  cd environments/shared-services
+  terraform apply -target=module.foundation
+
+  # 2. Wdrożenie AWS Config Conformance Pack i Security Hub
+  cd ../perf-opt
+  terraform apply -target=module.observability_security -var="enable_compliance_framework=true"
+  ```
+- **Weryfikacja audytowa:** wygenerowanie raportu zgodności ISO 27001 w czasie < 1 roboczogodziny wg runbooka audytowego.
 
 ---
 

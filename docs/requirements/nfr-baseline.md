@@ -37,3 +37,12 @@ Ekosystem obejmuje **4 interfejsy REST API** oraz **1 aplikację Web** wdrożone
 ## 4. Zasoby i Ograniczenia Organizacyjne
 * **Zespół operacyjny:** `22 Senior DevOps` + `22 Senior SRE` (łącznie 44 inżynierów).
 * **Budżet i czas:** Brak twardych ograniczeń budżetowych; priorytetem jest maksymalna odporność, skalowalność i czystość operacyjna (*no over-engineering*).
+
+---
+
+## 5. Wymagania Zgodności i Ciągłego Audytu (ISO/IEC 27001:2022)
+* **Standard bazowy:** Norma **ISO/IEC 27001:2022** (w szczególności kontrole domen A.5 *Organizacyjne*, A.8 *Technologiczne*).
+* **Czas pozyskiwania dowodów audytowych (*Evidence Collection Lead Time*):** **< 1 roboczogodziny** za pomocą zautomatyzowanego raportowania z AWS Security Hub i AWS Config.
+* **Integralność i retencja logów audytowych:** Niezmienność logów (**WORM** — *Write Once, Read Many*) zabezpieczona przez **S3 Object Lock w trybie Compliance** na okres min. **365 dni** (brak możliwości usunięcia lub nadpisania nawet przez konto Root AWS).
+* **Zarządzanie tożsamością i dostępem:** Całkowita eliminacja statycznych kluczy IAM dla inżynierów; wymuszone krótkotrwałe tokeny sesyjne STS z autentykacją przez centralne IdP (**AWS IAM Identity Center** / SSO).
+* **Automatyczne reguły guardrails (SCP):** Bezwzględna blokada tworzenia publicznych zasobów składowania danych (*S3 Block Public Access*) oraz zakaz wyłączania monitoringu audytowego (*CloudTrail*, *AWS Config*) egzekwowane na poziomie AWS Organizations.

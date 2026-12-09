@@ -1,7 +1,7 @@
-# Master Runbook: End-to-End Milestones Deployment Guide (M1–M5)
+# Master Runbook: End-to-End Milestones Deployment Guide (M1–M6)
 
-* **Cel dokumentu:** Kompletna instrukcja orkiestracji wdrożenia infrastruktury IaC (OpenTofu / Terraform) krok po kroku przez wszystkie 5 kamieni milowych (**M1 do M5**).
-* **Zgodność architektoniczna:** NFR Baseline, Sizing Model (46 313 Peak RPS), ADR-001 do ADR-011.
+* **Cel dokumentu:** Kompletna instrukcja orkiestracji wdrożenia infrastruktury IaC (OpenTofu / Terraform) krok po kroku przez wszystkie 6 kamieni milowych (**M1 do M6**).
+* **Zgodność architektoniczna:** NFR Baseline, Sizing Model (46 313 Peak RPS), ADR-001 do ADR-012, ISO/IEC 27001:2022.
 * **Główny katalog operacyjny:** `environments/perf-opt` (baza testowa 1:1) oraz kolejne środowiska `shared-services`, `dev`, `staging`, `prod`.
 
 ---
@@ -15,12 +15,13 @@
 | **M3** | Thin Vertical Slice (`/stats` przy 41,2k RPS) | `03-compute-apps` (Slice) | ECS Fargate ARM64 dla API #1 i API #3, ALB, OTel ADOT sidecar, worker `stats_batch_upsert`, testy k6 | `docs/runbooks/load-testing-46k-rps.md` (Sekcja 3) |
 | **M4** | Pełna Warstwa Compute i Canary Deployments | `03-compute-apps` (Full) | 13 odizolowanych serwisów w 5 klastrach ECS (do 273 zadań), workery Transactional Outbox i Reconciliation, AWS AppConfig LiveOps, CodeDeploy Canary z auto-rollbackiem w 15 s | `docs/runbooks/load-testing-46k-rps.md` (Sekcja 4–6) |
 | **M5** | Chaos Engineering (FIS), Observability & Środowiska | `observability-security`, `environments/*` | X-Ray Tail-Based Sampling, SLO Burn Rate Alarms, AWS FIS Chaos Experiments, wdrożenie `shared-services`, `dev`, `staging`, `perf-opt`, `prod` | `docs/runbooks/chaos-fis-and-go-live-checklist.md` |
+| **M6** | Zautomatyzowany Nadzór ISO 27001 i WORM Log Archive | `00-foundation`, `observability-security` | Konta `log-archive` i `security-tooling`, S3 Object Lock (Compliance 365 dni), SCP chroniące logi i S3, AWS Config Conformance Pack ISO 27001, AWS Security Hub | `docs/runbooks/iso27001-audit-evidence-extraction.md` |
 
 ---
 
 ## 2. Kolejność Wykonywania Poleceń Terraform Apply
 
-Wdrożenie realizowane jest sekwencyjnie, aby zapobiec cyklom zależności i zagwarantować pełną obserwowalność od pierwszego kroku.
+Wdrożenie realizowane jest sekwencyjnie, aby zapobiec cyklom zależności i zagwarantować pełną obserwowalność i zgodność audytową od pierwszego kroku.
 
 ```text
   +-------------------------------------------------------------------------------+
@@ -49,6 +50,12 @@ Wdrożenie realizowane jest sekwencyjnie, aby zapobiec cyklom zależności i zag
   +-------------------------------------------------------------------------------+
   |  KROK 5: MILESTONE 5 (Chaos FIS, X-Ray Sampling, Wdrożenie Wszystkich Kont)  |
   |  + Production Readiness Review (Bramka PRR)                                   |
+  +-------------------------------------------------------------------------------+
+                                          |
+                                          v
+  +-------------------------------------------------------------------------------+
+  |  KROK 6: MILESTONE 6 (Zautomatyzowany Nadzór ISO 27001, WORM Log Archive)     |
+  |  + Ekstrakcja Dowodów Audytowych (Lead Time < 1h, AWS Security Hub)           |
   +-------------------------------------------------------------------------------+
 ```
 
@@ -141,6 +148,22 @@ cd ../perf-opt && terraform init && terraform apply -var="enable_canary_deployme
 cd ../prod && terraform init && terraform apply -var="enable_canary_deployment=true" -auto-approve
 
 # 3. Wykonanie checklisty Production Readiness Review (docs/runbooks/chaos-fis-and-go-live-checklist.md)
+```
+
+### Milestone 6: Zautomatyzowany Nadzór ISO 27001 i WORM Log Archive
+
+```bash
+# 1. Rozszerzenie modułu foundation o konta log-archive, security-tooling i SCP guardrails
+cd environments/shared-services # lub konto Management
+terraform apply -target=module.foundation
+
+# 2. Aktywacja AWS Config Conformance Pack i Security Hub
+cd ../perf-opt
+terraform apply -target=module.observability_security -var="enable_compliance_framework=true"
+
+# 3. Ekstrakcja dowodów audytowych (szczegóły w docs/runbooks/iso27001-audit-evidence-extraction.md)
+export AWS_PROFILE="gm-security-tooling"
+aws securityhub get-standards-control --region eu-central-1 --standards-subscription-arn "<ISO_ARN>"
 ```
 
 ---

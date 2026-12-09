@@ -21,6 +21,7 @@ Każdy zasób tworzony w AWS musi posiadać komplet tagów umożliwiających prz
 | **`BackupTier`** | `critical-dr` \| `standard` \| `ephemeral-none` | Steruje politykami AWS Backup, PITR oraz skryptami parkowania `perf-opt`. | `critical-dr` |
 | **`ManagedBy`** | `opentofu` \| `terraform` | Gwarantuje, że zasób jest zarządzany wyłącznie przez kod IaC. | `opentofu` |
 | **`StateLayer`** | `00-foundation` \| `01-network-edge` \| `02-data-stateful` \| `03-compute-apps` | Ułatwia szybkie namierzenie pliku stanu Terraform podczas incydentu. | `02-data-stateful` |
+| **`ComplianceScope`** *(opcjonalny)* | `iso27001` \| `gdpr` \| `none` | Ułatwia automatyczne filtrowanie i raportowanie w AWS Config Conformance Pack. | `iso27001` |
 
 ---
 
