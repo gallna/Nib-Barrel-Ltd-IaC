@@ -1,75 +1,75 @@
-## Sekcja 10: Strategia Środowisk (Dev, Staging, Perf/Opt 1:1) i Zarządzanie Danymi Testowymi
+## Section 10: Environment Strategy (Dev, Staging, Perf/Opt 1:1) and Test Data Management
 
-### 10.1. Izolacja na Poziomie Kont AWS (*AWS Organizations & Control Tower*)
+### 10.1. AWS Account-Level Isolation (*AWS Organizations & Control Tower*)
 
-Trzymanie środowisk testowych i produkcyjnych na jednym koncie AWS (nawet w osobnych VPC) to przy tej skali **krytyczny antywzorzec**. Test wydajnościowy na 46k RPS na tym samym koncie zużyłby limity współbieżnych zadań Fargate, przepustowość API AWS oraz pule adresów Elastic IP, blokując autoskalowanie produkcji.
+Keeping test and production environments in a single AWS account (even in separate VPCs) is a **critical anti-pattern** at this scale. A 46k RPS load test in the same account would exhaust concurrent Fargate task limits, AWS API throughput, and Elastic IP pools, blocking production autoscaling.
 
-Tworzymy ustrukturyzowaną hierarchię w **AWS Organizations** z centralnym logowaniem przez **AWS IAM Identity Center (SSO)**:
+We establish a structured hierarchy in **AWS Organizations** with central logging via **AWS IAM Identity Center (SSO)**:
 
-1. **`gaming-shared-services` (Konto platformowe):** centralny rejestr obrazów **Amazon ECR**, potoki CI/CD, artefakty Terraform, prywatne moduły oraz **Amazon Managed Grafana**.
-2. **`gaming-security-audit` (Konto audytowe):** niemodyfikowalne logi **CloudTrail**, archiwa zgodności S3 Object Lock (RODO) i centralny AWS Security Hub (brak dostępu zapisu dla deweloperów).
-3. **`gaming-dev` (Konto deweloperskie):** współdzielone środowisko integracyjne dla programistów gier oraz automatyczne środowiska tymczasowe (*Ephemeral PR Environments*).
-4. **`gaming-staging` (Konto przedprodukcyjne):** bramka jakościowa (*Release Gate*) przed każdym wdrożeniem na produkcję.
-5. **`gaming-perf-opt` (Konto optymalizacji i Chaos Engineeringu):** pełnowymiarowe środowisko **1:1 względem produkcji** (włącznie z regionem DR `eu-west-1`).
-6. **`gaming-load-gen` (Konto generatorów ruchu):** odizolowane konto, z którego uruchamiamy rozproszone generatory obciążenia (k6 / Locust), aby ruch testowy przechodził przez publiczny Internet, Global Accelerator, CloudFront i WAF dokładnie tak jak ruch prawdziwych graczy.
-7. **`gaming-prod` (Konto produkcyjne):** dostęp wyłącznie przez zautomatyzowane potoki CI/CD oraz procedury awaryjne *Break-Glass* dla dyżurnych SRE.
+1. **`gaming-shared-services` (Platform account):** central **Amazon ECR** image registry, CI/CD pipelines, Terraform artifacts, private modules, and **Amazon Managed Grafana**.
+2. **`gaming-security-audit` (Audit account):** immutable **CloudTrail** logs, S3 Object Lock compliance archives (GDPR), and central AWS Security Hub (no write access for developers).
+3. **`gaming-dev` (Developer account):** shared integration environment for game developers and automated *Ephemeral PR Environments*.
+4. **`gaming-staging` (Pre-production account):** quality *Release Gate* prior to any production deployment.
+5. **`gaming-perf-opt` (Optimization and Chaos Engineering account):** full-scale **1:1 production fidelity environment** (including the DR region `eu-west-1`).
+6. **`gaming-load-gen` (Load generator account):** isolated account from which we run distributed load generators (k6 / Locust) so that test traffic traverses the public Internet, Global Accelerator, CloudFront, and WAF exactly like real player traffic.
+7. **`gaming-prod` (Production account):** access exclusively via automated CI/CD pipelines and *Break-Glass* emergency procedures for on-call SREs.
 
 ---
 
-### 10.2. Porównanie Konfiguracji Środowisk
+### 10.2. Environment Configuration Comparison
 
-Wszystkie środowiska budujemy z **tych samych modułów Terraform** — różnią się wyłącznie przekazanymi zmiennymi wymiarowania (`tfvars`), co eliminuje błędy typu „na stagingu działało, na produkcji padło przez inną konfigurację RDS Proxy”.
+All environments are built from the **same Terraform modules** — differing only in passed sizing variables (`tfvars`), eliminating bugs like "it worked on staging, but crashed on production due to a different RDS Proxy configuration".
 
-| Parametr | Dev / Ephemeral (PR) | Staging (Pre-Prod) | Perf / Opt (1:1) | Produkcja (Prod) |
+| Parameter | Dev / Ephemeral (PR) | Staging (Pre-Prod) | Perf / Opt (1:1) | Production (Prod) |
 | --- | --- | --- | --- | --- |
-| **Regiony AWS** | Tylko `eu-central-1` (Single-Region) | `eu-central-1` + `eu-west-1` (DR aktywny) | `eu-central-1` + `eu-west-1` (DR 1:1) | `eu-central-1` + `eu-west-1` (DR 1:1) |
-| **Skala mocy ECS** | Minimalna (po 1 zadaniu `0.5 vCPU / 1 GB`) | ~15% mocy szczytowej (po 2 zadania/AZ) | **100% (identyczna jak Prod: 93–273 zadań)** | **100% (93–273 zadań)** |
-| **Baza danych** | Aurora Serverless v2 (`0.5–4 ACU`, brak replik) | Małe instancje `db.r8g.large` + 1 replika | **Identyczne klasy `db.r8g.16xlarge` itd.** | **Pełne klasy `db.r8g.16xlarge` itd.** |
-| **ElastiCache (Valkey)** | 1 mały węzeł `cache.r7g.large` (bez klastrów) | 1 shard + 1 replika (Cluster Mode) | **Identyczna topologia (do 6 shardów)** | **Pełna topologia (do 6 shardów)** |
-| **Płatności (3rd-Party)** | Lokalne mocki / symulatory | Google Play Sandbox / Stripe Test Mode | Symulator opóźnień (WireMock / FIS) | Prawdziwe Google Play / Bramki Web |
-| **Czas życia** | PR: niszczone po merge; Dev: 24/7 | Stałe (24/7) | Uruchamiane na żądanie / harmonogram testów | Stałe (24/7) |
+| **AWS Regions** | `eu-central-1` only (Single-Region) | `eu-central-1` + `eu-west-1` (Active DR) | `eu-central-1` + `eu-west-1` (1:1 DR) | `eu-central-1` + `eu-west-1` (1:1 DR) |
+| **ECS Compute Scale** | Minimal (1 task each `0.5 vCPU / 1 GB`) | ~15% peak capacity (2 tasks/AZ) | **100% (identical to Prod: 93–273 tasks)** | **100% (93–273 tasks)** |
+| **Database** | Aurora Serverless v2 (`0.5–4 ACU`, no replicas) | Small `db.r8g.large` instances + 1 replica | **Identical `db.r8g.16xlarge` classes etc.** | **Full `db.r8g.16xlarge` classes etc.** |
+| **ElastiCache (Valkey)** | 1 small `cache.r7g.large` node (no clusters) | 1 shard + 1 replica (Cluster Mode) | **Identical topology (up to 6 shards)** | **Full topology (up to 6 shards)** |
+| **Payments (3rd-Party)** | Local mocks / simulators | Google Play Sandbox / Stripe Test Mode | Latency simulator (WireMock / FIS) | Real Google Play / Web Gateways |
+| **Lifespan** | PR: destroyed upon merge; Dev: 24/7 | Permanent (24/7) | Started on-demand / test schedule | Permanent (24/7) |
 
 ---
 
-### 10.3. Środowisko Perf / Opt (1:1) — Fabryka Wydajności i Testów DR
+### 10.3. Perf / Opt (1:1) Environment — Performance and DR Testing Factory
 
-Przy nieograniczonym budżecie **Perf / Opt** jest naszą najważniejszą polisą ubezpieczeniową gwarantującą **SLI ≥ 99,5%**, **RPO ≤ 5 min** i **RTO ≤ 15 min**:
+With an unlimited budget, **Perf / Opt** is our most important insurance policy guaranteeing **SLI ≥ 99.5%**, **RPO ≤ 5 min**, and **RTO ≤ 15 min**:
 
-1. **Testy obciążeniowe na pełną skalę (50k+ RPS):**
-* Z konta `gaming-load-gen` (rozłożonego na kilka regionów europejskich, np. Paryż, Londyn, Sztokholm) uruchamiamy klaster kontenerów Fargate z **k6 / Locust**, który odtwarza dokładny profil ruchu: **89% `/stats**`, **9,4% `/auth**`, **1,6% `/payments**` na poziomie **46 313 RPS** (a w testach wytrzymałościowych *Stress Test* do **70 000 RPS**, czyli 150% szczytu).
-* Każdy większy release kodu API, zmiana wersji silnika Aurora lub modyfikacja indeksów SQL musi przejść 2-godzinny test obciążeniowy w **Perf/Opt** bez przekroczenia budżetu opóźnień p99.
-
-
-2. **Automatyczne włączanie i parkowanie (FinOps / Higiena):**
-* Mimo nieograniczonego budżetu, automatyczny potok CI/CD podnosi środowisko `Perf/Opt` na czas okien testowych (np. 3 razy w tygodniu lub przed każdym wydaniem gry) i usypia nadmiarowe instancje poza oknami testów, utrzymując czysty stan infrastruktury bez dryfu konfiguracyjnego (*Configuration Drift*).
+1. **Full-Scale Load Testing (50k+ RPS):**
+* From the `gaming-load-gen` account (distributed across several European regions, e.g., Paris, London, Stockholm), we launch a Fargate container cluster running **k6 / Locust**, reproducing the exact traffic profile: **89% `/stats`**, **9.4% `/auth`**, **1.6% `/payments`** at **46,313 RPS** (and up to **70,000 RPS** in *Stress Tests*, i.e., 150% of peak).
+* Every major API code release, Aurora engine version upgrade, or SQL index modification must pass a 2-hour load test in **Perf/Opt** without exceeding the p99 latency budget.
 
 
-
----
-
-### 10.4. Zarządzanie Danymi Testowymi (GDPR & Zasilanie 75M+ Kont)
-
-**Bezwzględna zasada bezpieczeństwa i RODO:** Nigdy nie wykonujemy zrzutów (`pg_dump` / `mysqldump` / snapshotów) produkcyjnych baz danych na środowiska Dev, Staging ani Perf/Opt — nawet po anonimizacji (ryzyko wycieku kluczy szyfrujących, tokenów płatności lub błędów w skryptach maskujących).
-
-1. **Generator Danych Syntetycznych (Data Seeding Pipeline):**
-* Przygotowujemy dedykowany skrypt/narzędzie (uruchamiane jako jednorazowe zadanie AWS Batch / ECS Task), które wypełnia bazy w **Perf/Opt** realistycznym rozkładem danych o produkcyjnej objętości:
-* **75 milionów** syntetycznych profili graczy dla `aurora-api-1` (*Pythodorus 3*),
-* **52 miliony** profili dla `aurora-api-3` (*Agrippa Mosa* + *Mosa 2*),
-* **6 milionów** profili dla `aurora-api-4` (*Dienekes Plaza* Android + Web),
-* **1 milion** profili dla `aurora-api-2` (*Theognis per Megara*).
-
-
-* Pozwala to testować prawdziwą wydajność zapytań SQL, rozmiar indeksów B-Tree, działanie partycjonowania `pg_partman` oraz czas promowania bazy podczas failoveru na wieloterabajtowych wolumenach danych.
-
-
-2. **Deterministyczne konta testowe:**
-* W każdym środowisku nieprodukcyjnym wgrywany jest stały zestaw **10 000 deterministycznych kont testowych** (o znanych identyfikatorach i predefiniowanym stanie ekwipunku), z których korzystają automatyczne testy E2E w potokach CI/CD oraz testerzy QA gier mobilnych.
+2. **Automated Provisioning and Parking (FinOps / Hygiene):**
+* Despite an unlimited budget, the automated CI/CD pipeline provisions the `Perf/Opt` environment for the duration of test windows (e.g., 3 times a week or prior to game releases) and idles surplus instances outside test windows, maintaining a clean infrastructure state without configuration drift.
 
 
 
 ---
 
-### 10.5. Wsadowe parametry dla Terraform / Gemini CLI (Sekcja 10)
+### 10.4. Test Data Management (GDPR & Seeding 75M+ Accounts)
+
+**Absolute Security and GDPR Rule:** We never take database dumps (`pg_dump` / `mysqldump` / snapshots) of production databases into Dev, Staging, or Perf/Opt environments — even after anonymization (risk of exposing encryption keys, payment tokens, or flaws in masking scripts).
+
+1. **Synthetic Data Generation (Data Seeding Pipeline):**
+* We prepare a dedicated script/tool (run as a one-off AWS Batch / ECS Task) that populates databases in **Perf/Opt** with realistic data distributions at production scale:
+* **75 million** synthetic player profiles for `aurora-api-1` (*Pythodorus 3*),
+* **52 million** profiles for `aurora-api-3` (*Agrippa Mosa* + *Mosa 2*),
+* **6 million** profiles for `aurora-api-4` (*Dienekes Plaza* Android + Web),
+* **1 million** profiles for `aurora-api-2` (*Theognis per Megara*).
+
+
+* This allows testing true SQL query performance, B-Tree index sizing, `pg_partman` partitioning behavior, and database promotion time during failover across multi-terabyte dataset volumes.
+
+
+2. **Deterministic Test Accounts:**
+* Every non-production environment receives a fixed set of **10,000 deterministic test accounts** (with known identifiers and predefined inventory state), used by automated E2E tests in CI/CD pipelines and mobile game QA testers.
+
+
+
+---
+
+### 10.5. Batch Parameters for Terraform / Gemini CLI (Section 10)
 
 ```hcl
 locals {
@@ -97,5 +97,4 @@ locals {
     api_4 = 6000000
   }
 }
-
 ```

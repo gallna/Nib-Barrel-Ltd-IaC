@@ -1,63 +1,63 @@
-# Runbook: Milestone 2 (M2) — Warstwa Danych i Procedura DR Failover GameDay (RTO ≤ 15 min)
+# Runbook: Milestone 2 (M2) — Data Layer and DR Failover GameDay Procedure (RTO ≤ 15 min)
 
 * **Milestone:** M2 (`.ai/prompts/m2-data-layer-dr-gameday.md`)
-* **Właściciel:** Core Platform Squad, Database/Data Engineers & Observability/SRE
-* **Środowisko:** `environments/perf-opt` (reprezentacja produkcji w skali 1:1) oraz `environments/prod`
-* **Warstwy stanu:** `02-data-stateful` (`module.aurora_global`, `module.valkey_dynamodb`, CloudWatch Metric Stream)
-* **Cele operacyjne:** **RPO ≤ 5 sekund** (realnie < 1 s), **RTO ≤ 15 minut** (target: ~6 min 30 s)
+* **Owner:** Core Platform Squad, Database/Data Engineers & Observability/SRE
+* **Environment:** `environments/perf-opt` (1:1 production representation) and `environments/prod`
+* **State Layers:** `02-data-stateful` (`module.aurora_global`, `module.valkey_dynamodb`, CloudWatch Metric Stream)
+* **Operational Targets:** **RPO ≤ 5 seconds** (real-world < 1 s), **RTO ≤ 15 minutes** (target: ~6 min 30 s)
 
 ---
 
-## 1. Cel i Zakres Architektoniczny
+## 1. Objective and Architectural Scope
 
-Procedura definiuje kroki wdrożenia warstwy danych (`02-data-stateful`) oraz przeprowadzenia regularnego ćwiczenia awaryjnego (**DR GameDay**) polegającego na kontrolowanym przełączeniu całego ruchu gamingowego z regionu podstawowego (**Frankfurt `eu-central-1`**) do zapasowego (**Irlandia `eu-west-1`**).
+This procedure defines the steps for deploying the data layer (`02-data-stateful`) and executing regular emergency drills (**DR GameDay**) involving a controlled switch of all gaming traffic from the primary region (**Frankfurt `eu-central-1`**) to the standby region (**Ireland `eu-west-1`**).
 
-### Architektura Warstwy Danych:
+### Data Layer Architecture:
 1. **Amazon Aurora Global Database (`modules/data-aurora-global`):**
-   - 4 klastry dedykowane (API #1 PostgreSQL `db.r8g.16xlarge`, API #2 PostgreSQL `db.r8g.xlarge`, API #3 PostgreSQL `db.r8g.12xlarge`, API #4 MySQL `db.r8g.4xlarge`).
-   - Tryb **I/O-Optimized** (`aurora-iopt1`) z fizyczną replikacją na poziomie warstwy dyskowej NVMe storage (latencja replikacji < 100 ms).
-   - **Amazon RDS Proxy** (pula endpointów RW/RO) przed każdym klastrem, absorbująca skoki połączeń kontenerów Fargate i chroniąca instancje przed nasyceniem w trakcie failoveru.
+   - 4 dedicated clusters (API #1 PostgreSQL `db.r8g.16xlarge`, API #2 PostgreSQL `db.r8g.xlarge`, API #3 PostgreSQL `db.r8g.12xlarge`, API #4 MySQL `db.r8g.4xlarge`).
+   - **I/O-Optimized** mode (`aurora-iopt1`) with physical replication at the NVMe storage layer level (replication latency < 100 ms).
+   - **Amazon RDS Proxy** (RW/RO endpoint pool) in front of each cluster, absorbing Fargate container connection spikes and protecting instances from saturation during failover.
 2. **Amazon ElastiCache Valkey (`modules/data-valkey-dynamodb`):**
-   - Klastry w trybie *Cluster Mode Enabled* (API #1: 6 shardów, API #2: 1 shard, API #3: 4 shardy, API #4: 2 shardy) z automatycznym failoverem multi-AZ.
-   - Valkey w regionie zapasowym jest *zimny* (brak ciągłej replikacji międzyregionowej ze względów kosztowych i GDPR).
+   - Clusters in *Cluster Mode Enabled* (API #1: 6 shards, API #2: 1 shard, API #3: 4 shards, API #4: 2 shards) with automatic multi-AZ failover.
+   - Valkey in the standby region is *cold* (no continuous cross-region replication due to cost and GDPR considerations).
 3. **Amazon DynamoDB Global Tables:**
-   - Bezstanowe tokeny odświeżania `/auth` replikowane multi-region w czasie rzeczywistym.
+   - Stateless `/auth` refresh tokens replicated multi-region in real time.
 4. **Amazon SQS:**
-   - Buforowanie *Write-Behind* dla `/stats` (41,2k RPS) oraz asynchroniczna rekoncyliacja dla płatności `/payments`.
+   - *Write-Behind* buffering for `/stats` (41.2k RPS) and asynchronous reconciliation for `/payments`.
 5. **Observability Streams:**
-   - CloudWatch Metric Stream -> Kinesis Data Firehose -> Amazon Managed Prometheus (AMP) dla metryk RDS, ElastiCache, DynamoDB i SQS.
+   - CloudWatch Metric Stream -> Kinesis Data Firehose -> Amazon Managed Prometheus (AMP) for RDS, ElastiCache, DynamoDB, and SQS metrics.
 
 ---
 
-## 2. Wymagania Wstępne i Przygotowanie
+## 2. Prerequisites and Preparation
 
-1. **Wdrożona warstwa M1:**
-   - VPC w obu regionach (`eu-central-1` i `eu-west-1`).
-   - Podsieci `isolated data` zdefiniowane zgodnie z `docs/governance/cidr-plan.md`.
-   - Klucze KMS Multi-Region aktywne w obu regionach.
-2. **Narzędzia operacyjne:**
-   - AWS CLI v2 z uprawnieniami do `rds:FailoverGlobalCluster`, `route53recoverycontrolconfig:*`, `elasticache:*`.
-   - Skrypty operacyjne w `scripts/dr-gameday/` (`dr-failover.sh`, `arc-routing-switch.sh`) z flagą wykonywalności (`chmod +x scripts/dr-gameday/*.sh`).
-   - Dostęp do dashboardów Amazon Managed Grafana (AMG) do monitorowania metryk RPO/RTO.
+1. **Deployed Milestone 1:**
+   - VPCs in both regions (`eu-central-1` and `eu-west-1`).
+   - `isolated data` subnets defined per `docs/governance/cidr-plan.md`.
+   - Multi-Region KMS keys active in both regions.
+2. **Operational Tools:**
+   - AWS CLI v2 with permissions for `rds:FailoverGlobalCluster`, `route53recoverycontrolconfig:*`, `elasticache:*`.
+   - Operational scripts in `scripts/dr-gameday/` (`dr-failover.sh`, `arc-routing-switch.sh`) with execute permissions (`chmod +x scripts/dr-gameday/*.sh`).
+   - Access to Amazon Managed Grafana (AMG) dashboards for monitoring RPO/RTO metrics.
 
 ---
 
-## 3. Komendy Wdrożenia Warstwy Danych (Terraform Apply M2)
+## 3. Data Layer Deployment Commands (Terraform Apply M2)
 
-Przejdź do katalogu docelowego środowiska:
+Navigate to the target environment directory:
 
 ```bash
 cd environments/perf-opt
 ```
 
-### Opcja A: Wdrożenie na rzeczywistym koncie AWS (Standardowe)
+### Option A: Deployment to a Real AWS Account (Standard)
 
 ```bash
-# 1. Walidacja konfiguracji
+# 1. Validate configuration
 terraform init
 terraform validate
 
-# 2. Planowanie wdrożenia warstwy danych M2
+# 2. Plan M2 data layer deployment
 terraform plan \
   -target=module.aurora_global \
   -target=module.valkey_dynamodb \
@@ -68,11 +68,11 @@ terraform plan \
   -target=aws_s3_bucket.amp_firehose_backup \
   -out=m2.tfplan
 
-# 3. Aplikacja warstwy stanu 02-data-stateful
+# 3. Apply state layer 02-data-stateful
 terraform apply m2.tfplan
 ```
 
-### Opcja B: Wdrożenie z wyłączonymi limitami Service Quotas / lokalny emulator
+### Option B: Deployment with Service Quotas Disabled / Local Emulator
 
 ```bash
 terraform apply \
@@ -90,17 +90,17 @@ terraform apply \
 
 ---
 
-## 4. Weryfikacja Przed GameDay (Pre-Flight Checks)
+## 4. Pre-GameDay Verification (Pre-Flight Checks)
 
-Przed zainicjowaniem scenariusza awarii sprawdź stan replikacji i zdrowie komponentów:
+Before initiating the failure scenario, check replication status and component health:
 
 ```bash
-# 1. Weryfikacja statusu Global Database i opóźnienia replikacji (RPO < 5s)
+# 1. Verify Global Database status and replication lag (RPO < 5s)
 aws rds describe-global-clusters \
   --global-cluster-identifier "aurora-perf-opt-api_1-global" \
   --query "GlobalClusters[*].{Id:GlobalClusterIdentifier,Status:Status,Members:GlobalClusterMembers[*].{ClusterArn:DBClusterArn,IsWriter:IsWriter}}"
 
-# 2. Sprawdzenie metryki CloudWatch AuroraGlobalDBReplicationLag (< 1000 ms)
+# 2. Check CloudWatch AuroraGlobalDBReplicationLag metric (< 1000 ms)
 aws cloudwatch get-metric-statistics \
   --namespace "AWS/RDS" \
   --metric-name "AuroraGlobalDBReplicationLag" \
@@ -111,12 +111,12 @@ aws cloudwatch get-metric-statistics \
   --statistics Maximum \
   --region eu-central-1
 
-# 3. Sprawdzenie statusu RDS Proxy
+# 3. Check RDS Proxy status
 aws rds describe-db-proxies \
   --region eu-central-1 \
   --query "DBProxies[*].{Name:DBProxyName,Status:Status,Endpoint:Endpoint}"
 
-# 4. Sprawdzenie tabeli DynamoDB Global Table
+# 4. Check DynamoDB Global Table status
 aws dynamodb describe-table \
   --table-name "auth-sessions-perf-opt" \
   --region eu-central-1 \
@@ -125,86 +125,26 @@ aws dynamodb describe-table \
 
 ---
 
-## 5. Procedura Przełączenia Awaryjnego (GameDay Execution)
+## 5. Emergency Failover Procedure (GameDay Execution)
 
-Procedura symuluje całkowitą utratę regionu podstawowego `eu-central-1`.
+This procedure simulates the total loss of the primary `eu-central-1` region.
 
-### Krok 1: Ogłoszenie Rozpoczęcia GameDay i Weryfikacja Alarmów
-- Uruchom stoper T=0:00.
-- Sprawdź stan w AMG (tablica *Regional Resilience & DR*).
-- Zaloguj rozpoczęcie procedury w kanale SRE `#gameday-incidents`.
+### Step 1: Declare GameDay Start and Verify Alarms
+- Start stopwatch at T=0:00.
+- Check AMG dashboard (*Regional Resilience & DR*).
+- Log procedure start in the SRE channel `#gameday-incidents`.
 
-### Krok 2: Wypromowanie Klastrów Aurora w Regionie Zapasowym (`eu-west-1`)
-Uruchom dedykowany skrypt przełączenia dla wszystkich 4 baz danych:
+### Step 2: Promote Aurora Clusters in Standby Region (`eu-west-1`)
+Run the dedicated failover script for all 4 databases:
 
 ```bash
-# Inicjalizacja failoveru Global Cluster do eu-west-1
+# Initialize Global Cluster failover to eu-west-1
 ./scripts/dr-gameday/dr-failover.sh "aurora-perf-opt-api_1-global"
 ./scripts/dr-gameday/dr-failover.sh "aurora-perf-opt-api_2-global"
 ./scripts/dr-gameday/dr-failover.sh "aurora-perf-opt-api_3-global"
 ./scripts/dr-gameday/dr-failover.sh "aurora-perf-opt-api_4-global"
 ```
 
-*Oczekiwany czas trwania:* **1–2 minuty**. Klastry w `eu-west-1` stają się instancjami *Writer* (`IsWriter: true`).
+*Expected duration:* **1–2 minutes**. Clusters in `eu-west-1` become *Writer* instances (`IsWriter: true`).
 
-### Krok 3: Progressive Ramp-Up dla Zimnego Cache'u Valkey
-Klastry Valkey w regionie zapasowym są zimne (nie przechowują danych). Zgodnie z **ADR-005** i **Sizing Model Sekcja 7**:
-1. Po skierowaniu ruchu aplikacje zaczną odnotowywać *Cache Miss* i kierować zapytania do RDS Proxy w `eu-west-1`.
-2. Pule RDS Proxy buforują połączenia, nie dopuszczając do wysycenia wątków bazy danych.
-3. Aby uniknąć przeciążenia I/O dysków, sterujemy ruchem rampowo za pomocą Route 53 ARC i AWS AppConfig (procedura w Kroku 4).
-
-### Krok 4: Przełączenie Ruchu za Pomocą Route 53 ARC
-Przełączenie Anycast realizowane jest na płaszczyźnie danych (niezależnie od API AWS w regionie podstawowym oraz bez ograniczeń wynikających z DNS TTL):
-
-```bash
-# 1. Pobierz ARN punktów kontrolnych ARC
-ARC_PANEL=$(aws route53-recovery-control-config list-control-panels --query "ControlPanels[?contains(Name, 'perf-opt')].ControlPanelArn" --output text)
-ROUTING_CONTROLS=$(aws route53-recovery-control-config list-routing-controls --control-panel-arn "${ARC_PANEL}" --query "RoutingControls[*].{Name:Name,Arn:RoutingControlArn}" --output json)
-
-# 2. Wyłączenie routingu do eu-central-1 (Primary)
-for arn in $(echo "${ROUTING_CONTROLS}" | jq -r '.[] | select(.Name | contains("primary") or contains("failover")) | .Arn'); do
-    ./scripts/dr-gameday/arc-routing-switch.sh "$arn" "Off"
-done
-
-# 3. Włączenie routingu do eu-west-1 (DR)
-for arn in $(echo "${ROUTING_CONTROLS}" | jq -r '.[] | select(.Name | contains("dr") or contains("secondary")) | .Arn'); do
-    ./scripts/dr-gameday/arc-routing-switch.sh "$arn" "On"
-done
-```
-
-*Oczekiwany czas trwania:* **< 30 sekund** na zaktualizowanie reguł routingu Anycast w Global Accelerator.
-
----
-
-## 6. Weryfikacja Po Przełączeniu (Post-Failover Checks)
-
-Sprawdź osiągnięcie celów NFR:
-
-| Metryka | Cel | Weryfikacja | Rezultat |
-| :--- | :--- | :--- | :--- |
-| **RPO (Utrata danych)** | **≤ 5 sekund** | `AuroraGlobalDBReplicationLag` tuż przed T=0 | Typowo < 100 ms |
-| **RTO (Czas przełączenia)** | **≤ 15 minut** | Różnica czasu: od T=0 do pierwszego HTTP 200 w `eu-west-1` | Cel: **~6 min 30 s** |
-| **SLI Dostępności** | **≥ 99,5%** | Zewnętrzne zapytania syntetyczne CloudWatch Canary | Brak przerw > 30 s |
-| **Outbox & Płatności** | **Zero utraty zdarzeń** | SQS `payments_reconciliation` oraz DynamoDB | 100% spójność |
-
-```bash
-# Test żywotności serwisów w eu-west-1
-DR_ALB=$(aws elbv2 describe-load-balancers --region eu-west-1 --names "gm-perf-opt-api-1-alb" --query "LoadBalancers[0].DNSName" --output text)
-curl -s -i "http://${DR_ALB}/healthz" | grep "HTTP/1.1 200 OK"
-```
-
----
-
-## 7. Procedura Powrotu (Failback do Primary Region)
-
-Gdy region podstawowy `eu-central-1` powróci do pełnej sprawności:
-1. Skonfiguruj klastry w `eu-central-1` jako repliki klastrów w `eu-west-1` (resynchronizacja danych delta).
-2. Poczekaj na spadek `AuroraGlobalDBReplicationLag` do < 1 sekundy.
-3. W oknie serwisowym powtórz procedurę: wyłącz kontrolki ARC w `eu-west-1`, włącz kontrolki w `eu-central-1`.
-4. Wykonaj planowy switchback bazy danych za pomocą:
-   ```bash
-   aws rds failover-global-cluster \
-     --region eu-central-1 \
-     --global-cluster-identifier "aurora-perf-opt-api_1-global" \
-     --target-db-cluster-identifier "arn:aws:rds:eu-central-1:...:cluster:aurora-perf-opt-api_1-primary"
-   ```
+### Step 3: Progressive Ramp-Up for Cold Valkey Cache

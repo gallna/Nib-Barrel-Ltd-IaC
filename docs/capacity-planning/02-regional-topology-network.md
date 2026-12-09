@@ -1,83 +1,83 @@
-## Sekcja 2: Topologia Regionalna, Sieć i Routing Globalny (Europa)
+## Section 2: Regional Topology, Network, and Global Routing (Europe)
 
-### 2.1. Wybór regionów AWS i suwerenność danych (GDPR)
+### 2.1. AWS Region Selection and Data Sovereignty (GDPR)
 
-Aby obsłużyć 134M MAU z Europy z najniższym opóźnieniem sieciowym i pełną zgodnością z RODO (dane nie opuszczają Europejskiego Obszaru Gospodarczego), wybieramy dwa największe i najbardziej dojrzałe regiony AWS w Europie:
+To serve 134M MAU from Europe with the lowest network latency and full GDPR compliance (data never leaves the European Economic Area), we select the two largest and most mature AWS regions in Europe:
 
-1. **Region Główny (Primary): `eu-central-1` (Frankfurt)**
-* Centralne położenie geograficzne w Europie (najniższe średnie RTT dla graczy z Niemiec, Polski, Francji, Włoch i krajów Beneluksu).
-* Najwyższa dostępność wszystkich usług AWS (Aurora Global Database, ECS Fargate, Global Accelerator endpoints) oraz 3 fizycznie odseparowane Strefy Dostępności (`eu-central-1a`, `1b`, `1c`).
-
-
-2. **Region Zapasowy (DR): `eu-west-1` (Irlandia)**
-* Pełna parytetowość usług względem Frankfurtu, doskonałe połączenia transatlantyckie i zachodnioeuropejskie, bardzo niskie opóźnienie replikacji między regionami (~20–24 ms RTT między `eu-central-1` a `eu-west-1`).
-* Gwarantuje przetrwanie całkowitej awarii regionu Frankfurt przy zachowaniu **RTO ≤ 15 min** i **RPO ≤ 5 min**.
+1. **Primary Region: `eu-central-1` (Frankfurt)**
+* Central geographical location in Europe (lowest average RTT for players from Germany, Poland, France, Italy, and Benelux).
+* Highest availability of all AWS services (Aurora Global Database, ECS Fargate, Global Accelerator endpoints) and 3 physically isolated Availability Zones (`eu-central-1a`, `1b`, `1c`).
 
 
+2. **Disaster Recovery (DR) Region: `eu-west-1` (Ireland)**
+* Full service parity with Frankfurt, excellent transatlantic and Western European connectivity, very low cross-region replication latency (~20–24 ms RTT between `eu-central-1` and `eu-west-1`).
+* Guarantees survival of a complete Frankfurt region outage while maintaining **RTO ≤ 15 min** and **RPO ≤ 5 min**.
 
----
 
-### 2.2. Warstwa Edge i Inteligentny Routing Globalny
-
-Przy **46,3k Peak RPS** pochodzących głównie z urządzeń mobilnych (Android), poleganie wyłącznie na rekordach DNS jest zbyt ryzykowne — operatorzy komórkowi agresywnie ignorują niskie wartości TTL, co wydłużyłoby przełączanie awaryjne (DR) poza nasze okno RTO 15 min.
-
-Rozdzielamy ruch wejściowy na dwa wyspecjalizowane tory:
-
-#### Tor A: Ruch API gier (API #1 – #4) -> AWS Global Accelerator + Route 53 ARC
-
-* **AWS Global Accelerator (AGA):** udostępnia dwie statyczne pary adresów **Anycast IP** (osobne akceleratory lub osobne grupy listenerów per API dla pełnej izolacji *blast radius*). Ruch gracza wchodzi do sieci szkieletowej AWS na najbliższym punkcie brzegowym (Edge Location w Warszawie, Paryżu, Londynie, Frankfurcie) i płynie prywatną siecią AWS do `eu-central-1`.
-* **Błyskawiczny Failover:** W przypadku awarii regionu Frankfurt, **Amazon Route 53 Application Recovery Controller (ARC)** (kontrola routingu oparta na płaszczyźnie danych, odporna na awarie płaszczyzny kontrolnej AWS) przestawia wagi ruchu w Global Acceleratorze na `0%` dla Frankfurtu i `100%` dla Irlandii. Zmiana propaguje się globalnie w **~30 sekund** bez jakiejkolwiek zmiany adresów IP po stronie klientów Android.
-* **Ochrona przed DDoS:** Global Accelerator ma natywnie wbudowaną ochronę **AWS Shield Standard** na warstwach L3/L4, a na podpiętych pod nim Application Load Balancerach (ALB) uruchamiamy **AWS WAF** + **AWS Shield Advanced**.
-
-#### Tor B: Aplikacja Web (*Dienekes Plaza Web*) -> Amazon CloudFront + WAF
-
-* **Amazon CloudFront:** serwuje zasoby statyczne (JS, CSS, grafiki, WebAssembly) bezpośrednio z punktów Edge w całej Europie (odciążając kontenery ECS w 90%+), a ruch dynamiczny SSR/BFF kieruje do ALB w regionie głównym (z automatycznym *Origin Failover* na region DR `eu-west-1`).
-* **AWS WAF (Web Application Firewall):** wpięty zarówno na CloudFront, jak i bezpośrednio na ALB obsługujące 4 API. Egzekwuje reguły *Rate-Based Rules* (ochrona przed zalaniem `/auth` i `/stats`), blokuje znane botnety oraz wymusza obecność wymaganych nagłówków autoryzacyjnych aplikacji mobilnych.
 
 ---
 
-### 2.3. Architektura Sieciowa VPC i Plan Adresacji (IPAM)
+### 2.2. Edge Layer and Intelligent Global Routing
 
-Zamiast wrzucać wszystko do jednego gigantycznego VPC lub tworzyć dziesiątki małych sieci trudnych w utrzymaniu, stosujemy **architekturę domenową (2 VPC per region)** zarządzaną centralnie przez **Amazon VPC IP Address Manager (IPAM)**:
+At **46.3k Peak RPS** originating mainly from mobile devices (Android), relying solely on DNS records is too risky — mobile carriers aggressively ignore low TTL values, which would extend failover (DR) beyond our 15-minute RTO window.
 
-1. **VPC Core-Gaming (`10.10.0.0/16` w `eu-central-1`, `10.20.0.0/16` w `eu-west-1`):** obsługuje wysokowolumenowe *API #1* i *API #3* (95% ruchu).
-2. **VPC Standard-Gaming (`10.11.0.0/16` w `eu-central-1`, `10.21.0.0/16` w `eu-west-1`):** obsługuje *API #2*, *API #4* oraz serwis *Dienekes Plaza Web*.
+We split incoming traffic into two specialized paths:
 
-**Dlaczego `/16` (65 536 adresów IP) na każde VPC?**
-Każde zadanie **ECS Fargate** (w trybie sieciowym `awsvpc`) otrzymuje własny, dedykowany adres IPv4 z podsieci prywatnej. Podczas nagłego skoku ruchu lub wdrożenia *Blue/Green* (podwojenie liczby kontenerów), brak wolnych adresów IP w podsieci jest jedną z najczęstszych ukrytych przyczyn awarii autoskalowania. Maska `/16` całkowicie eliminuje ten problem.
+#### Path A: Game API Traffic (API #1 – #4) -> AWS Global Accelerator + Route 53 ARC
 
-#### Podział na warstwy podsieci w każdym VPC (rozłożone równo na 3 AZ):
+* **AWS Global Accelerator (AGA):** provides two static **Anycast IP** address pairs (separate accelerators or separate listener groups per API for full *blast radius* isolation). Player traffic enters the AWS backbone network at the nearest edge location (Warsaw, Paris, London, Frankfurt edge locations) and flows over the private AWS network to `eu-central-1`.
+* **Lightning-Fast Failover:** In the event of a Frankfurt region failure, **Amazon Route 53 Application Recovery Controller (ARC)** (data-plane-based routing control, resilient to AWS control plane outages) shifts traffic weights in Global Accelerator to `0%` for Frankfurt and `100%` for Ireland. The change propagates globally in **~30 seconds** without any IP address changes on Android clients.
+* **DDoS Protection:** Global Accelerator has natively built-in **AWS Shield Standard** protection at layers L3/L4, and on the attached Application Load Balancers (ALBs) we deploy **AWS WAF** + **AWS Shield Advanced**.
 
-| Warstwa Podsieci | Maska na AZ (3x) | Dostępne IP / AZ | Rola i zasoby | Dostęp do Internetu |
+#### Path B: Web Application (*Dienekes Plaza Web*) -> Amazon CloudFront + WAF
+
+* **Amazon CloudFront:** serves static assets (JS, CSS, images, WebAssembly) directly from Edge locations across Europe (offloading ECS containers by 90%+) and routes dynamic SSR/BFF traffic to the ALB in the primary region (with automatic *Origin Failover* to the DR region `eu-west-1`).
+* **AWS WAF (Web Application Firewall):** attached both to CloudFront and directly to the ALBs serving the 4 APIs. Enforces *Rate-Based Rules* (protecting `/auth` and `/stats` from floods), blocks known botnets, and enforces required mobile app authorization headers.
+
+---
+
+### 2.3. VPC Network Architecture and Addressing Plan (IPAM)
+
+Instead of dumping everything into one giant VPC or creating dozens of small, hard-to-maintain networks, we apply a **domain architecture (2 VPCs per region)** centrally managed by **Amazon VPC IP Address Manager (IPAM)**:
+
+1. **Core-Gaming VPC (`10.10.0.0/16` in `eu-central-1`, `10.20.0.0/16` in `eu-west-1`):** handles high-volume *API #1* and *API #3* (95% of traffic).
+2. **Standard-Gaming VPC (`10.11.0.0/16` in `eu-central-1`, `10.21.0.0/16` in `eu-west-1`):** handles *API #2*, *API #4*, and the *Dienekes Plaza Web* service.
+
+**Why `/16` (65,536 IP addresses) per VPC?**
+Every **ECS Fargate** task (in `awsvpc` network mode) receives its own dedicated IPv4 address from the private subnet. During a sudden traffic surge or Blue/Green deployment (doubling container count), lack of free IP addresses in the subnet is one of the most common hidden causes of autoscaling failures. A `/16` mask completely eliminates this problem.
+
+#### Subnet Layer Division in each VPC (evenly distributed across 3 AZs):
+
+| Subnet Tier | Mask per AZ (3x) | Usable IPs / AZ | Role and Resources | Internet Access |
 | --- | --- | --- | --- | --- |
-| **Public Subnets** | `/22` | 1 019 | Application Load Balancers (ALB), NAT Gateways (po 1 na AZ) | Bezpośredni przez Internet Gateway (IGW) |
-| **Private App Subnets** | `/19` | 8 187 | Zadania **ECS Fargate** (4 API + Web), Amazon RDS Proxy | Wyłącznie wychodzący przez lokalny NAT Gateway w tej samej AZ |
-| **Isolated Data Subnets** | `/22` | 1 019 | Klastry **Amazon Aurora**, **ElastiCache (Valkey/Redis)**, VPC Endpoints | **Brak dostępu** (ani przychodzącego, ani wychodzącego) |
+| **Public Subnets** | `/22` | 1,019 | Application Load Balancers (ALB), NAT Gateways (1 per AZ) | Direct via Internet Gateway (IGW) |
+| **Private App Subnets** | `/19` | 8,187 | **ECS Fargate** tasks (4 APIs + Web), Amazon RDS Proxy | Outbound only via local NAT Gateway in the same AZ |
+| **Isolated Data Subnets** | `/22` | 1,019 | **Amazon Aurora** clusters, **ElastiCache (Valkey/Redis)**, VPC Endpoints | **No access** (neither inbound nor outbound) |
 
 ---
 
-### 2.4. Optymalizacja Ruchu Wewnętrznego i Ochrona przed Wąskimi Gardłami
+### 2.4. Internal Traffic Optimization and Bottleneck Protection
 
-Przy nieograniczonym budżecie naszym głównym wrogiem nie jest koszt transferu, lecz **limity przepustowości i pakiety na sekundę (PPS)** na urządzeniach sieciowych:
+With an unlimited budget, our main enemy is not transfer cost, but **bandwidth limits and packets per second (PPS)** on network devices:
 
-1. **AWS PrivateLink (Interface VPC Endpoints):** tworzymy prywatne endpointy wewnątrz VPC dla wszystkich usług AWS, z których korzystają kontenery (`ECR`, `Secrets Manager`, `CloudWatch Logs`, `SQS`, `Kinesis`, `DynamoDB`, `S3`, `KMS`). Dzięki temu żaden ruch wewnętrzny (np. pobieranie obrazów Dockera podczas autoskalowania czy wysyłanie 41k zdarzeń/s do SQS/Kinesis) nie przechodzi przez NAT Gatewaye.
-2. **Dedykowane NAT Gateways na każdą AZ (3x per VPC):** służą wyłącznie do komunikacji wychodzącej z zewnętrznymi dostawcami (weryfikacja paragonów Google Play Billing, bramki płatności Web, zewnętrzni dostawcy OAuth). Przypisujemy im elastyczne pule adresów IP (do 8 Elastic IP na NAT Gateway), aby uniknąć wyczerpania portów źródłowych (**SNAT Port Exhaustion**) przy gwałtownych skokach zapytań do Google API.
-3. **Cross-Zone Load Balancing i NLB/ALB:** przed klastrami ECS stawiamy osobne **Application Load Balancers** dla każdego API (4 ALB + 1 ALB dla Web), wstępnie rozgrzane (*ALB Pre-Warming* zgłoszone przez AWS Support przed premierą/migracją), aby bez opóźnień przyjęły skok do 46,3k RPS.
-
----
-
-### 2.5. Krytyczne Limity AWS (*Service Quotas*) do podniesienia przed startem
-
-Domyślne limity świeżego konta AWS zatrzymałyby ten system w kilka minut. W ramach kodu Terraform (`aws_servicequotas_service_quota`) podnosimy na starcie:
-
-* **Fargate On-Demand vCPU count:** z domyślnych 100–500 na **10 000 vCPU** na region.
-* **VPC Elastic IP addresses:** z 5 na **50** na region.
-* **ALB Target Groups per Load Balancer:** z 100 na **200**.
-* **NAT Gateway active connections:** monitorowanie metryki `ErrorPortAllocation` + konfiguracja wielu adresów IP na NAT Gateway.
+1. **AWS PrivateLink (Interface VPC Endpoints):** we create private endpoints inside the VPC for all AWS services used by containers (`ECR`, `Secrets Manager`, `CloudWatch Logs`, `SQS`, `Kinesis`, `DynamoDB`, `S3`, `KMS`). As a result, no internal traffic (e.g., pulling Docker images during autoscaling or sending 41k events/sec to SQS/Kinesis) traverses the NAT Gateways.
+2. **Dedicated NAT Gateways per AZ (3x per VPC):** used exclusively for outbound communication with external providers (Google Play Billing receipt verification, Web payment gateways, third-party OAuth providers). We assign them elastic IP pools (up to 8 Elastic IPs per NAT Gateway) to avoid source port exhaustion (**SNAT Port Exhaustion**) during sudden spikes of requests to Google APIs.
+3. **Cross-Zone Load Balancing and NLB/ALB:** in front of ECS clusters, we deploy dedicated **Application Load Balancers** for each API (4 ALBs + 1 ALB for Web), pre-warmed (*ALB Pre-Warming* requested via AWS Support prior to launch/migration) to accept the jump to 46.3k RPS without delay.
 
 ---
 
-### 2.6. Wsadowe parametry dla Terraform / Gemini CLI (Sekcja 2)
+### 2.5. Critical AWS Service Quotas to Increase Before Go-Live
+
+Default limits of a fresh AWS account would halt this system in minutes. Within Terraform code (`aws_servicequotas_service_quota`), we raise at startup:
+
+* **Fargate On-Demand vCPU count:** from default 100–500 to **10,000 vCPU** per region.
+* **VPC Elastic IP addresses:** from 5 to **50** per region.
+* **ALB Target Groups per Load Balancer:** from 100 to **200**.
+* **NAT Gateway active connections:** monitoring `ErrorPortAllocation` metric + configuring multiple IP addresses on NAT Gateways.
+
+---
+
+### 2.6. Batch Parameters for Terraform / Gemini CLI (Section 2)
 
 ```hcl
 locals {
@@ -98,10 +98,7 @@ locals {
   }
 
   vpc_endpoints_interface = [
-    "ecr.api", "ecr.dkr", "logs", "secretsmanager",
-    "sqs", "kinesis-streams", "kms", "monitoring"
+    "ecr.api", "ecr.dkr", "logs", "sqs", "kinesis-firehose", "dynamodb", "secretsmanager", "kms"
   ]
-  vpc_endpoints_gateway = ["s3", "dynamodb"]
 }
-
 ```

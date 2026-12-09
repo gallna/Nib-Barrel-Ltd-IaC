@@ -1,81 +1,81 @@
-## Sekcja 7: Odporność, High Availability i Disaster Recovery
+## Section 7: Resilience, High Availability, and Disaster Recovery
 
-### 7.1. Dlaczego *Warm Standby* (Active-Passive), a nie *Active-Active Multi-Region*?
+### 7.1. Why *Warm Standby* (Active-Passive) Instead of *Active-Active Multi-Region*?
 
-Przy nieograniczonym budżecie kuszącą pułapką jest budowa architektury *Active-Active* (jednoczesny zapis do baz w Frankfurcie i Irlandii). W systemach gamingowych z wymogami ACID (`/payments`) i intensywnymi aktualizacjami stanu (`/stats`) jest to **groźny antywzorzec**:
+With an unlimited budget, a tempting trap is building an Active-Active architecture (simultaneous writes to databases in Frankfurt and Ireland). In gaming systems with ACID requirements (`/payments`) and intensive state updates (`/stats`), this is a **dangerous anti-pattern**:
 
-* **Złożoność i spójność:** Rozproszone zapisy wieloregionowe w SQL (np. CockroachDB czy własne shardingi) drastycznie podnoszą opóźnienia p99 (wymagany konsensus między regionami przez sieć WAN ~22 ms) i generują ryzyko konfliktów przy jednoczesnych zakupach lub aktualizacji ekwipunku.
-* **Pragmatyzm Principal Engineera:** Skoro wymagane **RTO wynosi 15 minut**, model **Warm Standby** (gdzie region zapasowy ma już uruchomione pełnowymiarowe instancje baz danych, puste klastry Valkey oraz pulę 93 rozgrzanych kontenerów Fargate) daje nam **100% bezpieczeństwa ACID**, prostotę operacyjną pojedynczego punktu zapisu i realny czas odtworzenia poniżej 7 minut.
-
----
-
-### 7.2. Gwarancja RPO ≤ 5 minut dla każdej warstwy danych
-
-Aby nie stracić więcej niż 5 minut danych w przypadku nagłej, całkowitej awarii regionu Frankfurt (`eu-central-1`), zabezpieczamy trzy warstwy stanowe:
-
-1. **Bazy relacyjne (Aurora Global Database):**
-* Replikacja odbywa się bezpośrednio na poziomie warstwy dyskowej AWS (nie obciąża CPU) z opóźnieniem **< 1 sekundy**.
-* Włączamy **Aurora Backtrack** (okno 24h) oraz ciągłe kopie zapasowe (**Point-in-Time Recovery — PITR**) w obu regionach, aby chronić się nie tylko przed awarią sprzętu, ale też przed błędnym wdrożeniem (np. przypadkowym `DELETE` bez `WHERE`).
-
-
-2. **Sesje i uwierzytelnianie (DynamoDB Global Tables):**
-* Działa natywnie w trybie *Active-Active* między Frankfurtem a Irlandią (opóźnienie replikacji **< 1 sekundy**). Przełączenie regionu nie wylogowuje graczy.
-
-
-3. **Zdarzenia w locie na `/stats` (Kolejki SQS):**
-* W normalnym trybie kolejka SQS opróżniana jest co **2 sekundy**, więc w przypadku nagłego odcięcia zasilania Frankfurtu tracimy maksymalnie 2 sekundy nieprzetworzonych statystyk (zapas 298 sekund względem RPO 5 min).
-* **Zabezpieczenie przed korkiem przed awarią:** Monitorujemy metrykę `ApproximateAgeOfOldestMessage`. Jeśli opóźnienie przetwarzania SQS w `eu-central-1` przekroczy **60 sekund**, API automatycznie przełącza wysyłkę nowych paczek `/stats` na zapasową kolejkę SQS w regionie `eu-west-1` (*Cross-Region Spillover*), gwarantując, że RPO nigdy nie zbliży się do 5 minut.
-
-
+* **Complexity and Consistency:** Distributed multi-region writes in SQL (e.g., CockroachDB or custom sharding) drastically increase p99 latencies (requiring consensus across regions via WAN ~22 ms) and generate conflict risks during simultaneous purchases or inventory updates.
+* **Principal Engineer Pragmatism:** Since the required **RTO is 15 minutes**, the **Warm Standby** model (where the standby region already has fully provisioned database instances, empty Valkey clusters, and a pool of 93 pre-warmed Fargate containers running) gives us **100% ACID safety**, single-write-point operational simplicity, and a real recovery time under 7 minutes.
 
 ---
 
+### 7.2. RPO ≤ 5 Minutes Guarantee for Every Data Layer
 
-### 7.3. Budżet Czasowy Failoveru (RTO ≤ 15 min -> Cel: 6 min 30 s)
+To ensure we do not lose more than 5 minutes of data in the event of a sudden, total outage of the Frankfurt region (`eu-central-1`), we secure three stateful layers:
 
-Przełączenie między regionami jest orkiestrowane przez **AWS Systems Manager (SSM) Automation Runbook** oraz **Amazon Route 53 Application Recovery Controller (ARC)** (który działa na płaszczyźnie danych AWS i nie zawiedzie nawet wtedy, gdy API zarządzające AWS w Frankfurcie przestanie odpowiadać).
+1. **Relational Databases (Aurora Global Database):**
+* Replication happens directly at the AWS storage layer (no CPU overhead) with typical latency **below 1 second**.
+* We enable **Aurora Backtrack** (24h window) and continuous **Point-in-Time Recovery (PITR)** backups in both regions to protect against hardware failures as well as erroneous deployments (e.g., an accidental `DELETE` without `WHERE`).
 
-| Etap Failoveru | Czas trwania | Skumulowany czas (RTO) | Wykonywane akcje techniczne |
+
+2. **Sessions and Authentication (DynamoDB Global Tables):**
+* Operates natively in Active-Active mode between Frankfurt and Ireland (replication latency **< 1 second**). Region failover does not log players out.
+
+
+3. **In-Flight `/stats` Events (SQS Queues):**
+* Under normal operation, the SQS queue is flushed every **2 seconds**, so in the event of a sudden Frankfurt power cut, we lose at most 2 seconds of unprocessed stats (a 298-second headroom relative to the 5-min RPO limit).
+* **Pre-Outage Congestion Protection:** We monitor the `ApproximateAgeOfOldestMessage` metric. If SQS processing latency in `eu-central-1` exceeds **60 seconds**, the API automatically switches outbound `/stats` traffic to a backup SQS queue in the `eu-west-1` region (*Cross-Region Spillover*), guaranteeing that RPO never approaches 5 minutes.
+
+
+
+---
+
+
+### 7.3. Failover Time Budget (RTO ≤ 15 min -> Target: 6 min 30 s)
+
+Region failover is orchestrated via **AWS Systems Manager (SSM) Automation Runbook** and **Amazon Route 53 Application Recovery Controller (ARC)** (which operates on the AWS data plane and will not fail even if the AWS control plane API in Frankfurt stops responding).
+
+| Failover Stage | Duration | Cumulative Time (RTO) | Technical Actions Performed |
 | --- | --- | --- | --- |
-| **1. Detekcja i Decyzja** | 90 s | **01:30** | Złożone alarmy CloudWatch + Synthetics wykrywają spadek SLI < 99,0% w 3 kolejnych oknach 30s. Dyżurny SRE zatwierdza przełączenie 1 kliknięciem (ochrona przed *split-brain* przy fałszywym alarmie). |
-| **2. Przełączenie Ruchu Edge** | 30 s | **02:00** | **Route 53 ARC** zmienia wagi w **Global Accelerator** (`eu-central-1` = 0%, `eu-west-1` = 100%). **CloudFront** przełącza *Origin* dla *Dienekes Plaza Web* na ALB w Irlandii. |
-| **3. Promocja Bazy Danych** | 90 s | **03:30** | Wywołanie `FailoverGlobalCluster` (lub `RemoveFromGlobalCluster` przy całkowitej śmierci regionu) promuje instancje w `eu-west-1` na nowe klastry *Writer*. **RDS Proxy** w Irlandii automatycznie kieruje zapisy na nowych liderów. |
-| **4. Skalowanie ECS i Rozgrzewanie** | 180 s | **06:30** | Kontenery Fargate w `eu-west-1` (już uruchomione w liczbie 93 szt.) przyjmują ruch i skalują się do docelowych 152 szt., przy jednoczesnym stopniowym otwieraniu limitów na `/stats`. |
+| **1. Detection & Decision** | 90 s | **01:30** | Complex CloudWatch + Synthetics alarms detect SLI drop < 99.0% across 3 consecutive 30s windows. On-call SRE approves failover with 1 click (protecting against *split-brain* on false alarms). |
+| **2. Edge Traffic Switch** | 30 s | **02:00** | **Route 53 ARC** changes weights in **Global Accelerator** (`eu-central-1` = 0%, `eu-west-1` = 100%). **CloudFront** switches the *Origin* for *Dienekes Plaza Web* to the ALB in Ireland. |
+| **3. Database Promotion** | 90 s | **03:30** | Invoking `FailoverGlobalCluster` (or `RemoveFromGlobalCluster` during total region death) promotes instances in `eu-west-1` to new *Writer* clusters. **RDS Proxy** in Ireland automatically routes writes to the new leaders. |
+| **4. ECS Scaling & Warm-up** | 180 s | **06:30** | Fargate containers in `eu-west-1` (already running at 93 instances) accept traffic and scale up to the target 152 instances, while gradually opening throughput limits on `/stats`. |
 
-*(Zostaje **8 minut i 30 sekund** bezpiecznego bufora na nieprzewidziane opóźnienia sieciowe przed naruszeniem SLA 15 minut).*
-
----
-
-### 7.4. Rozgrzewanie Zimnego Cache'u (*Cold Cache Protection*) po Failoverze
-
-Największym zabójcą systemów po przełączeniu DR jest **pusty klaster Valkey (Redis)** w regionie zapasowym. Nie replikujemy zawartości RAM między regionami (zbyt duże narzuty sieciowe i ryzyko przeniesienia uszkodzonych danych). Gdy 41,2k req/s z `/stats` uderzy w pusty Valkey w Irlandii, 100% zapytań wygeneruje *Cache Miss* i trafi prosto w bazę Aurora, powodując jej natychmiastowe przeciążenie.
-
-Wdrażamy **trzy mechanizmy ochronne**:
-
-1. **Request Coalescing (Wzorzec *Singleflight* w kodzie API):** Jeśli w tej samej milisekundzie 50 wątków zapyta o profil tego samego gracza (którego nie ma w Valkey), tylko **1 zapytanie** leci do Aurory, a pozostałe 49 czeka na jego wynik z pamięci lokalnej kontenera.
-2. **Progresywny *Load Shedding* na `/stats` (T+0 do T+5 min po failoverze):**
-* Serwisy `/payments` i `/auth` od pierwszej sekundy działają na **100% przepustowości**.
-* Serwis `service-stats` uruchamia się z flagą `DR_WARMUP_MODE=true` (sterowaną przez AWS AppConfig), która stopniowo otwiera przepustowość odczytów: **30% w 1. minucie -> 60% w 3. minucie -> 100% w 5. minucie**. Nadmiarowe odczyty otrzymują `HTTP 429` z nagłówkiem `Retry-After: 20` (klient gry z Sekcji 6 grzecznie czeka i nie zrywa rozgrywki).
-
-
-3. **Wstępne ładowanie TOP graczy (Background Pre-Warmer):** Zaraz po promocji bazy w `eu-west-1`, lekki worker pobiera z replik odczytowych Aurory profile 500 tys. najaktywniejszych graczy (logujących się w ciągu ostatnich 2 godzin) i wsadowo ładuje je do Valkey za pomocą `PIPELINE`.
+*(Leaving **8 minutes and 30 seconds** of safe network delay buffer before breaching the 15-minute SLA).*
 
 ---
 
-### 7.5. Macierz Degradacji Usług (*Graceful Degradation* wewnątrz regionu)
+### 7.4. Cold Cache Protection After Failover
 
-Gdy pojedynczy komponent (np. kolejka SQS lub replika odczytowa) ulegnie degradacji wewnątrz `eu-central-1`, system nie pada jako całość, lecz świadomie poświęca mniej krytyczne funkcje, aby chronić budżet błędów SLI 99,5%:
+The biggest killer of systems after a DR switch is an **empty Valkey (Redis) cluster** in the standby region. We do not replicate RAM contents across regions (excessive network overhead and risk of corrupt data transfer). When 41.2k req/s from `/stats` hits an empty Valkey in Ireland, 100% of requests generate a *Cache Miss* and hit Aurora directly, causing immediate database overload.
 
-| Priorytet | Ścieżka / Funkcja | Zachowanie podczas kryzysu | Wpływ na gracza |
+We deploy **three protection mechanisms**:
+
+1. **Request Coalescing (*Singleflight* pattern in API code):** If 50 threads request the profile of the same player in the exact same millisecond (who is missing from Valkey), only **1 query** goes to Aurora, and the remaining 49 await its result from the container's local memory.
+2. **Progressive *Load Shedding* on `/stats` (T+0 to T+5 min post-failover):**
+* The `/payments` and `/auth` services operate at **100% capacity** from the first second.
+* The `service-stats` service starts with the flag `DR_WARMUP_MODE=true` (controlled via AWS AppConfig), which progressively opens read throughput: **30% in minute 1 -> 60% in minute 3 -> 100% in minute 5**. Excess reads receive `HTTP 429` with `Retry-After: 20` (the game client from Section 6 waits politely without disrupting gameplay).
+
+
+3. **Background Pre-Warmer for Top Players:** Immediately after database promotion in `eu-west-1`, a lightweight worker fetches profiles of the 500k most active players (logged in within the last 2 hours) from Aurora read replicas and bulk-loads them into Valkey using `PIPELINE`.
+
+---
+
+### 7.5. Service Degradation Matrix (*Graceful Degradation* within Region)
+
+When a single component (e.g., an SQS queue or read replica) degrades inside `eu-central-1`, the system does not crash as a whole; instead, it consciously sacrifices less critical features to protect the 99.5% SLI error budget:
+
+| Priority | Path / Feature | Behavior During Crisis | Player Impact |
 | --- | --- | --- | --- |
-| **P1 (Krytyczny)** | **`/payments`** | Zarezerwowana pula połączeń w RDS Proxy; automatyczne odcięcie ruchu `/stats`, jeśli obciążenie CPU bazy Writer przekroczy 85%. | Gracz zawsze może dokonać zakupu; zero utraconych transakcji. |
-| **P2 (Wysoki)** | **`/auth`** | Działa całkowicie niezależnie od Aurory (JWT + DynamoDB). | Gracz zawsze może uruchomić i zalogować się do gry. |
-| **P3 (Średni)** | **`/stats` (Zapisy)** | Przy spowolnieniu bazy dane gromadzą się w SQS (retencja do 14 dni); stan w Valkey aktualizuje się na bieżąco. | Gracz widzi postępy na żywo; zapis trwały w SQL następuje z opóźnieniem. |
-| **P4 (Niski)** | **`/stats` (Rankingi / Historia)** | Włączenie trybu *Stale-If-Error* (zwracanie lekko nieaktualnych danych z cache lub wyłączenie globalnych tabel wyników). | Gra działa płynnie; globalne rankingi odświeżają się rzadziej. |
+| **P1 (Critical)** | **`/payments`** | Reserved connection pool in RDS Proxy; automatic shedding of `/stats` traffic if Writer DB CPU utilization exceeds 85%. | Players can always make purchases; zero lost transactions. |
+| **P2 (High)** | **`/auth`** | Operates completely independently of Aurora (JWT + DynamoDB). | Players can always launch and log into the game. |
+| **P3 (Medium)** | **`/stats` (Writes)** | Upon database slowdown, data accumulates in SQS (retention up to 14 days); Valkey state updates in real-time. | Players see live progress; durable SQL writes happen with a delay. |
+| **P4 (Low)** | **`/stats` (Leaderboards / History)** | Enabling *Stale-If-Error* mode (returning slightly stale cached data or disabling global leaderboards). | Game runs smoothly; global leaderboards refresh less frequently. |
 
 ---
 
-### 7.6. Wsadowe parametry dla Terraform / Gemini CLI (Sekcja 7)
+### 7.6. Batch Parameters for Terraform / Gemini CLI (Section 7)
 
 ```hcl
 locals {
@@ -84,24 +84,23 @@ locals {
     dr_region      = "eu-west-1"
 
     route53_arc = {
-      cluster_name        = "gaming-eu-recovery-cluster"
-      routing_controls    = ["api-1", "api-2", "api-3", "api-4", "web-dienekes"]
-      safety_rule_min_active = 1 # Blokuje jednoczesne wyłączenie obu regionów
+      cluster_name           = "gaming-eu-recovery-cluster"
+      routing_controls       = ["api-1", "api-2", "api-3", "api-4", "web-dienekes"]
+      safety_rule_min_active = 1 # Prevents simultaneous shutdown of both regions
     }
 
     aurora_resilience = {
-      backup_retention_period = 14 # dni
-      backtrack_window        = 86400 # 24h w sekundach (dla Aurora MySQL/PG)
+      backup_retention_period = 14 # days
+      backtrack_window        = 86400 # 24h in seconds (for Aurora MySQL/PG)
       deletion_protection     = true
     }
 
     warmup_ramp_up = {
-      stage_1_percent  = 30
-      stage_2_percent  = 60
-      stage_3_percent  = 100
+      stage_1_percent   = 30
+      stage_2_percent   = 60
+      stage_3_percent   = 100
       step_interval_sec = 120
     }
   }
 }
-
 ```

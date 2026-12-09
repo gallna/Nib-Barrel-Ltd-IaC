@@ -1,37 +1,37 @@
-# Cloud Governance: Polityka Tagowania Zasobów (Tagging Policy)
+# Cloud Governance: Resource Tagging Policy
 
-## 1. Cel i Egzekwowanie
-Każdy zasób tworzony w AWS musi posiadać komplet tagów umożliwiających przypisanie odpowiedzialności zespołowej (44 inżynierów w 6 squadach), filtrowanie dashboardów w Grafanie oraz egzekwowanie polityk bezpieczeństwa i RODO.
+## 1. Objective and Enforcement
+Every resource created in AWS must have a complete set of tags enabling team accountability (44 engineers across 6 squads), Grafana dashboard filtering, and the enforcement of security and GDPR policies.
 
-* **Egzekwowanie w CI/CD:** Narzędzie **Checkov** blokuje Pull Requesty Terraform pozbawione wymaganych tagów.
-* **Egzekwowanie w AWS:** **AWS Organizations Tag Policies** blokują tworzenie zasobów bez poprawnych wartości tagów na poziomie konta.
-* **Propagacja w Terraform:** Wszystkie tagi globalne są definiowane w bloku `default_tags` dostawcy `provider "aws"`.
+* **CI/CD Enforcement:** The **Checkov** tool blocks Terraform Pull Requests missing required tags.
+* **AWS Enforcement:** **AWS Organizations Tag Policies** block resource creation without correct tag values at the account level.
+* **Terraform Propagation:** All global tags are defined in the `default_tags` block of the `provider "aws"` block.
 
 ---
 
-## 2. Obowiązkowe Klucze Tagów (*Mandatory Tags*)
+## 2. Mandatory Tag Keys
 
-| Klucz Tagu | Format / Dozwolone Wartości | Opis i Przeznaczenie | Przykład |
+| Tag Key | Format / Allowed Values | Description and Purpose | Example |
 | :--- | :--- | :--- | :--- |
-| **`Environment`** | `shared` \| `audit` \| `dev` \| `staging` \| `perf-opt` \| `load-gen` \| `prod` | Określa cykl życia i poziom izolacji zasobu. | `prod` |
-| **`ServiceDomain`** | `api-1` \| `api-2` \| `api-3` \| `api-4` \| `web-dienekes` \| `platform` \| `analytics` | Przypisuje zasób do konkretnego API, gry lub warstwy współdzielonej. | `api-1` |
-| **`ServicePath`** | `stats` \| `auth` \| `payments` \| `frontend` \| `shared` | Identyfikuje krytyczność ścieżki biznesowej (powiązane z SLO). | `payments` |
-| **`OwnerSquad`** | `core-platform` \| `data-reliability` \| `cicd-devex` \| `observability-sre` \| `squad-core-hits` \| `squad-growth-web` | Wskazuje jeden z 6 zespołów inżynieryjnych odpowiedzialnych za incydenty. | `squad-core-hits` |
-| **`DataClassification`** | `public` \| `internal` \| `confidential` \| `pii-gdpr` | Określa wymagania szyfrowania KMS i procedurę usuwania RODO. | `pii-gdpr` |
-| **`BackupTier`** | `critical-dr` \| `standard` \| `ephemeral-none` | Steruje politykami AWS Backup, PITR oraz skryptami parkowania `perf-opt`. | `critical-dr` |
-| **`ManagedBy`** | `opentofu` \| `terraform` | Gwarantuje, że zasób jest zarządzany wyłącznie przez kod IaC. | `opentofu` |
-| **`StateLayer`** | `00-foundation` \| `01-network-edge` \| `02-data-stateful` \| `03-compute-apps` | Ułatwia szybkie namierzenie pliku stanu Terraform podczas incydentu. | `02-data-stateful` |
-| **`ComplianceScope`** *(opcjonalny)* | `iso27001` \| `gdpr` \| `none` | Ułatwia automatyczne filtrowanie i raportowanie w AWS Config Conformance Pack. | `iso27001` |
+| **`Environment`** | `shared` \| `audit` \| `dev` \| `staging` \| `perf-opt` \| `load-gen` \| `prod` | Specifies lifecycle and isolation level of the resource. | `prod` |
+| **`ServiceDomain`** | `api-1` \| `api-2` \| `api-3` \| `api-4` \| `web-dienekes` \| `platform` \| `analytics` | Assigns the resource to a specific API, game, or shared tier. | `api-1` |
+| **`ServicePath`** | `stats` \| `auth` \| `payments` \| `frontend` \| `shared` | Identifies business path criticality (linked to SLO). | `payments` |
+| **`OwnerSquad`** | `core-platform` \| `data-reliability` \| `cicd-devex` \| `observability-sre` \| `squad-core-hits` \| `squad-growth-web` | Points to one of the 6 engineering squads responsible for incidents. | `squad-core-hits` |
+| **`DataClassification`** | `public` \| `internal` \| `confidential` \| `pii-gdpr` | Specifies KMS encryption requirements and GDPR deletion procedure. | `pii-gdpr` |
+| **`BackupTier`** | `critical-dr` \| `standard` \| `ephemeral-none` | Controls AWS Backup policies, PITR, and `perf-opt` parking scripts. | `critical-dr` |
+| **`ManagedBy`** | `opentofu` \| `terraform` | Guarantees the resource is managed exclusively via IaC code. | `opentofu` |
+| **`StateLayer`** | `00-foundation` \| `01-network-edge` \| `02-data-stateful` \| `03-compute-apps` | Facilitates rapid location of the Terraform state file during an incident. | `02-data-stateful` |
+| **`ComplianceScope`** *(optional)* | `iso27001` \| `gdpr` \| `none` | Facilitates automated filtering and reporting in AWS Config Conformance Packs. | `iso27001` |
 
 ---
 
-## 3. Reguły Nazewnictwa Zasobów (Naming Convention)
-Wszystkie zasoby AWS stosują jednolity wzorzec nazewnictwa:
+## 3. Resource Naming Convention
+All AWS resources follow a uniform naming pattern:
 `{project}-{env}-{region_short}-{domain}-{resource_type}-{suffix}`
 
 * `project`: `gm` (Gaming Platform)
 * `region_short`: `euc1` (`eu-central-1`), `euw1` (`eu-west-1`)
-* **Przykłady:**
-  * Klaster ECS: `gm-prod-euc1-api1-ecs`
-  * Baza Aurora: `gm-prod-euc1-api1-aurora-pg`
-  * Kolejka SQS: `gm-prod-euc1-api1-stats-queue`
+* **Examples:**
+  * ECS Cluster: `gm-prod-euc1-api1-ecs`
+  * Aurora Database: `gm-prod-euc1-api1-aurora-pg`
+  * SQS Queue: `gm-prod-euc1-api1-stats-queue`

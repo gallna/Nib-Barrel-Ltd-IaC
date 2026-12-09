@@ -1,89 +1,89 @@
-## Sekcja 9: Observability, SRE i Zarządzanie Incydentami
+## Section 9: Observability, SRE, and Incident Management
 
-### 9.1. Stos Obserwowalności (*Three Pillars* w skali 46,3k RPS)
+### 9.1. Observability Stack (*Three Pillars* at 46.3k RPS Scale)
 
-Zamiast budować i utrzymywać własne klastry Elasticsearch/OpenSearch czy Prometheus (co pochłonęłoby czas kilku inżynierów), korzystamy z w pełni zarządzanych usług AWS opartych o otwarty standard **OpenTelemetry**:
+Instead of building and maintaining custom Elasticsearch/OpenSearch or Prometheus clusters (which would consume the time of several engineers), we use fully managed AWS services based on the open **OpenTelemetry** standard:
 
-1. **Metryki (ADOT Sidecar -> Amazon Managed Prometheus -> Amazon Managed Grafana):**
-* Każde zadanie ECS Fargate uruchamia lekki kontener poboczny (**AWS Distro for OpenTelemetry — ADOT Collector**), który zbiera metryki aplikacji (opóźnienia p50/p95/p99, wskaźniki *Cache Hit Ratio* w Valkey, wielkość paczek SQS, czasy odpowiedzi Google Play API) i wysyła je strumieniowo do **AMP**.
-* **Amazon Managed Grafana (AMG)** służy jako centralny ekran operacyjny (*Single Pane of Glass*) z gotowymi dashboardami dla każdego z 4 API, bazy Aurora oraz stanu budżetu błędów (SLI 99,5%).
-
-
-2. **Rozproszone śledzenie zapytań (AWS X-Ray + Tail-Based Sampling):**
-* Śledzenie każdego z 46 313 zapytań na sekundę zalałoby system logowania. Konfigurujemy kolektor ADOT w trybie **Tail-Based Sampling**:
-* **100% śladów (Traces)** dla żądań zakończonych błędem (`HTTP 5xx`, `429`) lub przekraczających próg opóźnienia SLO (`> 150 ms` dla `/stats`, `> 400 ms` dla `/payments`).
-* **0,5% śladów** dla poprawnych, szybkich żądań (`HTTP 200 OK`) jako linia bazowa.
+1. **Metrics (ADOT Sidecar -> Amazon Managed Prometheus -> Amazon Managed Grafana):**
+* Every ECS Fargate task runs a lightweight sidecar container (**AWS Distro for OpenTelemetry — ADOT Collector**), which gathers application metrics (p50/p95/p99 latencies, Valkey *Cache Hit Ratio*, SQS batch sizes, Google Play API response times) and streams them to **AMP**.
+* **Amazon Managed Grafana (AMG)** serves as the central operational screen (*Single Pane of Glass*) with ready-to-use dashboards for each of the 4 APIs, Aurora databases, and SLI 99.5% error budget status.
 
 
-* Dzięki temu w ciągu kilkunastu sekund SRE widzi dokładny *flamegraph* powolnego żądania (np. czy opóźnienie powstało w kontenerze ECS, na blokadzie w RDS Proxy, czy podczas oczekiwania na Google API).
+2. **Distributed Tracing (AWS X-Ray + Tail-Based Sampling):**
+* Tracing every single one of the 46,313 requests per second would flood the logging system. We configure the ADOT collector in **Tail-Based Sampling** mode:
+* **100% of traces** for requests ending in error (`HTTP 5xx`, `429`) or exceeding the SLO latency threshold (`> 150 ms` for `/stats`, `> 400 ms` for `/payments`).
+* **0.5% of traces** for successful, fast requests (`HTTP 200 OK`) as a baseline.
 
 
-3. **Logi strukturalne (JSON -> CloudWatch Logs + S3 Archival):**
-* Kontenery wypisują logi wyłącznie w ustandaryzowanym formacie **JSON** zawierającym `trace_id`, `player_id` (zahashowane), `game_id` oraz `endpoint`.
-* Logi operacyjne trzymamy w CloudWatch Logs przez **14 dni** (do szybkiego przeszukiwania przez *CloudWatch Logs Insights*), a następnie automatycznie eksportujemy do S3.
+* Consequently, within seconds SREs can view the exact *flamegraph* of a slow request (e.g., whether the delay originated in the container, on an RDS Proxy lock, or while waiting for the Google API).
+
+
+3. **Structured Logs (JSON -> CloudWatch Logs + S3 Archival):**
+* Containers output logs exclusively in standardized **JSON** format containing `trace_id`, `player_id` (hashed), `game_id`, and `endpoint`.
+* Operational logs are kept in CloudWatch Logs for **14 days** (for rapid searching via *CloudWatch Logs Insights*), then automatically exported to S3.
 
 
 
 ---
 
-### 9.2. Alertowanie oparte o *SLO Burn Rate* (Zero szumu alarmowego)
+### 9.2. *SLO Burn Rate*-Based Alerting (Zero Alert Fatigue)
 
-Przy 22 Senior SRE najgorszym wrogiem jest *alert fatigue* (zmęczenie alarmami wywoływanymi przez chwilowe skoki CPU, które nie wpływają na graczy). **Zasada: budzimy człowieka w nocy (PagerDuty / Opsgenie) wyłącznie wtedy, gdy realnie zagrożony jest nasz budżet błędów SLI 99,5%.**
+With 22 Senior SREs, the worst enemy is alert fatigue (alarms triggered by momentary CPU spikes that do not impact players). **Rule: we wake a human up at night (PagerDuty / Opsgenie) only when our 99.5% SLI error budget is genuinely threatened.**
 
-Stosujemy **Multi-Window, Multi-Burn-Rate Alerts** (zgodnie ze standardem Google SRE Workbook):
+We apply **Multi-Window, Multi-Burn-Rate Alerts** (per the Google SRE Workbook standard):
 
-| Poziom Krytyczności | Współczynnik spalania (*Burn Rate*) | Okno pomiarowe (Długie / Krótkie) | Zużycie miesięcznego Error Budgetu | Akcja i kanał powiadomień |
+| Severity Level | Burn Rate | Measurement Window (Long / Short) | Monthly Error Budget Consumption | Action & Notification Channel |
 | --- | --- | --- | --- | --- |
-| **SEV-1 (Page / Telefon)** | **14,4x** | 1 godz. / 5 min | 2% budżetu w 1 godzinę (wyczerpanie w ~2 dni) | Natychmiastowe wybudzenie dyżurnego SRE (*On-Call*); przygotowanie procedury failoveru. |
-| **SEV-2 (Page / Telefon)** | **6,0x** | 6 godz. / 30 min | 5% budżetu w 6 godzin (wyczerpanie w ~5 dni) | Pilna interwencja SRE; analiza degradacji bazy lub 3rd-party API. |
-| **SEV-3 (Ticket / Slack)** | **1,0x – 3,0x** | 24 godz. / 2 godz. | Powolny wyciek budżetu | Brak budzenia w nocy; zgłoszenie na kanał zespołu przypisanego do danego API w godzinach pracy. |
+| **SEV-1 (Page / Phone)** | **14.4x** | 1 hr / 5 min | 2% of budget in 1 hour (exhaustion in ~2 days) | Immediate wakeup of on-call SRE; preparation of failover procedure. |
+| **SEV-2 (Page / Phone)** | **6.0x** | 6 hrs / 30 min | 5% of budget in 6 hours (exhaustion in ~5 days) | Urgent SRE intervention; analysis of database or 3rd-party API degradation. |
+| **SEV-3 (Ticket / Slack)** | **1.0x – 3.0x** | 24 hrs / 2 hrs | Slow budget leak | No nighttime paging; ticket logged on the respective API team's channel during working hours. |
 
-*(Dodatkowo utrzymujemy tylko 3 twarde alarmy infrastrukturalne wyprzedzające awarię: zapełnienie puli IP w podsieci > 85%, wiek najstarszej wiadomości w kolejce SQS `/stats` > 60 s oraz opóźnienie replikacji Aurora Global Database > 30 s).*
-
----
-
-### 9.3. Synthetic Monitoring (Testy Syntetyczne End-to-End)
-
-Metryki wewnętrzne nie wykryją sytuacji, w której błąd konfiguracji WAF lub certyfikatu TLS na krawędzi odcina graczy z konkretnego kraju w Europie, zanim ruch w ogóle dotrze do naszego ALB.
-
-* Uruchamiamy **Amazon CloudWatch Synthetics (Canaries)** z 4 europejskich lokalizacji (**Frankfurt, Irlandia, Paryż, Sztokholm**).
-* Co **60 sekund** dedykowane boty testowe (na specjalnych kontach technicznych oznaczonych flagą `is_synthetic=true`, odfiltrowanych ze statystyk BI) wykonują pełną ścieżkę krytyczną dla każdego z 4 API oraz *Dienekes Plaza Web*:
-1. Logowanie (`/auth`) i pobranie tokenu JWT.
-2. Zapis i natychmiastowy odczyt paczki statystyk (`/stats`).
-3. Symulacja zakupu testowego (`/payments` w trybie sandbox).
-
-
-* Niepowodzenie w 2 lokalizacjach jednocześnie traktowane jest na równi z alarmem **SEV-1**.
+*(Additionally, we maintain only 3 hard infrastructure alarms preempting failure: IP address pool exhaustion in a subnet > 85%, age of the oldest message in the `/stats` SQS queue > 60 s, and Aurora Global Database replication lag > 30 s).*
 
 ---
 
-### 9.4. Chaos Engineering i Regularne *GameDays* (AWS FIS)
+### 9.3. Synthetic Monitoring (End-to-End Synthetic Tests)
 
-Plany Disaster Recovery (RTO 15 min) i polityki *Circuit Breaker*, które nie są regularnie testowane pod obciążeniem, w dniu prawdziwej awarii nie zadziałają.
+Internal metrics will not detect a scenario where a WAF configuration error or edge TLS certificate issue cuts off players from a specific European country before traffic ever reaches our ALB.
 
-* **Ciągłe testy odporności (AWS Fault Injection Service — FIS):**
-* W środowisku **Perf/Opt (1:1)** raz w tygodniu, a na **Produkcji** raz w miesiącu w godzinach niskiego ruchu (okno kontrolowane z dyżurnymi SRE), uruchamiamy automatyczne eksperymenty FIS:
-* **Symulacja awarii Strefy Dostępności (AZ Blackhole):** odcięcie ruchu sieciowego w `eu-central-1a` na 15 minut i weryfikacja, czy ALB, ECS, Valkey i Aurora przejmują ruch w pozostałych 2 AZ bez utraty SLI 99,5%.
-* **Failover instancji Writer w Aurorze:** wymuszenie przełączenia lidera bazy i pomiar czasu maskowania przerwy przez RDS Proxy (cel: < 3 s).
-* **Awaria węzła ElastiCache (Valkey):** restart głównego sharda i weryfikacja odporności bazy na chwilowy wzrost *Cache Miss*.
-* **Wstrzyknięcie opóźnień Google Play API (+5 s latency):** weryfikacja, czy Circuit Breaker poprawnie przełącza płatności w tryb asynchroniczny.
-
+* We run **Amazon CloudWatch Synthetics (Canaries)** from 4 European locations (**Frankfurt, Ireland, Paris, Stockholm**).
+* Every **60 seconds**, dedicated synthetic test bots (on special technical accounts tagged with `is_synthetic=true`, filtered out from BI stats) execute the full critical path for each of the 4 APIs and *Dienekes Plaza Web*:
+1. Login (`/auth`) and JWT token acquisition.
+2. Writing and immediately reading a stats batch (`/stats`).
+3. Simulating a test purchase (`/payments` in sandbox mode).
 
 
-
-* **Kwartalne *GameDays*:** pełne ćwiczenie przełączenia między regionami (`eu-central-1` -> `eu-west-1`) z pomiarem stoperem rzeczywistego RTO (cel: poniżej 7 minut) i weryfikacją procedury rozgrzewania zimnego cache'u.
+* Failure in 2 locations simultaneously is treated as equivalent to a **SEV-1** alarm.
 
 ---
 
-### 9.5. Wsadowe parametry dla Terraform / Gemini CLI (Sekcja 9)
+### 9.4. Chaos Engineering and Regular *GameDays* (AWS FIS)
+
+Disaster Recovery plans (RTO 15 min) and *Circuit Breaker* policies that are not regularly tested under load will fail on the day of a real outage.
+
+* **Continuous Resilience Testing (AWS Fault Injection Service — FIS):**
+* In the **Perf/Opt (1:1)** environment weekly, and in **Production** monthly during low-traffic windows (controlled with on-call SREs present), we run automated FIS experiments:
+* **Availability Zone Outage Simulation (AZ Blackhole):** cutting off network traffic in `eu-central-1a` for 15 minutes and verifying that ALB, ECS, Valkey, and Aurora absorb traffic in the remaining 2 AZs without losing 99.5% SLI.
+* **Aurora Writer Instance Failover:** forcing database leader promotion and measuring RDS Proxy connection pause masking time (target: < 3 s).
+* **ElastiCache (Valkey) Node Failure:** restarting the primary shard and verifying database resilience against transient cache miss spikes.
+* **Google Play API Latency Injection (+5 s latency):** verifying that the Circuit Breaker correctly shifts payments into asynchronous mode.
+
+
+
+
+* **Quarterly *GameDays*:** full exercise of cross-region failover (`eu-central-1` -> `eu-west-1`) measuring actual RTO with a stopwatch (target: under 7 minutes) and verifying the cold cache warm-up procedure.
+
+---
+
+### 9.5. Batch Parameters for Terraform / Gemini CLI (Section 9)
 
 ```hcl
 locals {
   observability_config = {
     adot_collector_image = "public.ecr.aws/aws-observability/aws-otel-collector:v0.41.0"
     xray_sampling = {
-      error_rate       = 1.0   # 100% błędów 5xx/429 i przekroczeń SLO
-      baseline_rate    = 0.005 # 0.5% poprawnych żądań
+      error_rate       = 1.0   # 100% of 5xx/429 errors and SLO breaches
+      baseline_rate    = 0.005 # 0.5% of successful requests
     }
     log_retention_days = 14
   }
@@ -96,5 +96,4 @@ locals {
 
   synthetics_locations = ["eu-central-1", "eu-west-1", "eu-west-3", "eu-north-1"]
 }
-
 ```

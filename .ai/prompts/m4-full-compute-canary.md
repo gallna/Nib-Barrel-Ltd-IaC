@@ -1,25 +1,25 @@
-Działaj jako Principal Cloud Architect i Senior DevOps Engineer. Kontynuuj budowę repozytorium IaC (Terraform / OpenTofu), realizując WYŁĄCZNIE **Milestone 4 (M4)**.
+Act as a Principal Cloud Architect and Senior DevOps Engineer. Continue building the IaC repository (Terraform / OpenTofu), implementing EXCLUSIVELY **Milestone 4 (M4)**.
 
-### Kontekst (Single Source of Truth)
-Przeczytaj TYLKO poniższe pliki (plus istniejący moduł `compute-ecs-fargate` z M3 oraz `outputs.tf` warstw `00`–`02`):
+### Context (Single Source of Truth)
+Read ONLY the following files (plus the existing `compute-ecs-fargate` module from M3 and `outputs.tf` of layers `00`–`02`):
 - `docs/lld/module-contracts.md`
 - `docs/hld/architecture.md`
-- `docs/adr/ADR-003.md` (ECS Fargate ARM64 i izolacja per ścieżka — 13 usług w 5 klastrach)
-- `docs/adr/ADR-006.md` (Bezstanowe JWT ES256 i DynamoDB Global Tables dla `/auth`)
-- `docs/adr/ADR-007.md` (Ścisły ACID, Idempotencja i Transactional Outbox dla `/payments`)
-- `docs/adr/ADR-011.md` (Wdrożenia Canary CodeDeploy i migracje Expand-and-Contract)
-- `docs/capacity-planning/sizing-model/03-compute-ecs-domain-isolation.md`
-- `docs/capacity-planning/sizing-model/05-critical-business-paths.md`
-- `docs/capacity-planning/sizing-model/06-external-integrations-resilience.md`
-- `docs/capacity-planning/sizing-model/08-security-gdpr-bi-liveops.md`
+- `docs/adr/ADR-003.md` (ECS Fargate ARM64 and per-path isolation — 13 services across 5 clusters)
+- `docs/adr/ADR-006.md` (Stateless ES256 JWT and DynamoDB Global Tables for `/auth`)
+- `docs/adr/ADR-007.md` (Strict ACID, Idempotency, and Transactional Outbox for `/payments`)
+- `docs/adr/ADR-011.md` (CodeDeploy Canary deployments and Expand-and-Contract migrations)
+- `docs/capacity-planning/03-compute-ecs-domain-isolation.md`
+- `docs/capacity-planning/05-critical-business-paths.md`
+- `docs/capacity-planning/06-external-integrations-resilience.md`
+- `docs/capacity-planning/08-security-gdpr-bi-liveops.md`
 
-### Zakres Milestone 4 (M4): Pełna warstwa obliczeniowa i wdrożenia Canary
-1. Rozbuduj konfigurację `compute-ecs-fargate` o komplet **13 odizolowanych usług w 5 klastrach** (4 klastry API podzielone na `/stats` [41,2k RPS], `/auth` [4,3k RPS], `/payments` [741 RPS, SLO 99,99%] + 1 klaster dla *Dienekes Plaza Web*) wraz z workerem *Transactional Outbox* i kolejkowaniem rekoncyliacji 3rd-party.
-2. Skonfiguruj **AWS AppConfig** dla warstwy LiveOps (zdalne sterowanie balansem gry i *Load Sheddingiem* bez restartu kontenerów, Sekcja 7 i 8) oraz integracje z KMS (klucze ES256 / Crypto-Shredding).
-3. Skonfiguruj reguły routingu ALB, dedykowane polityki autoskalowania (do 273 zadań Fargate w szczycie) oraz wdrożenia **Canary (10% -> 50% -> 100%) przez AWS CodeDeploy** z automatycznym cofaniem po przekroczeniu budżetu błędów SLI (ADR-011).
-4. Zaktualizuj `docs/runbooks/load-testing-46k-rps.md` o scenariusze pełnego ruchu **46 313 Peak RPS** (wszystkie ścieżki jednocześnie) oraz kolejność `terraform apply` w `README.md`.
+### Milestone 4 (M4) Scope: Full Compute Layer and Canary Deployments
+1. Expand the `compute-ecs-fargate` configuration to include the complete set of **13 isolated services across 5 clusters** (4 API clusters split into `/stats` [41.2k RPS], `/auth` [4.3k RPS], `/payments` [741 RPS, SLO 99.99%] + 1 cluster for *Dienekes Plaza Web*) along with the *Transactional Outbox* worker and 3rd-party reconciliation queueing.
+2. Configure **AWS AppConfig** for the LiveOps layer (remote game balance control and *Load Shedding* without container restarts, Sections 7 and 8) and KMS integrations (ES256 / Crypto-Shredding keys).
+3. Configure ALB routing rules, dedicated autoscaling policies (up to 273 peak Fargate tasks), and **Canary deployments (10% -> 50% -> 100%) via AWS CodeDeploy** with automatic rollback upon SLI error budget violation (ADR-011).
+4. Update `docs/runbooks/load-testing-46k-rps.md` with full **46,313 Peak RPS** traffic scenarios (all paths simultaneously) and update the `terraform apply` sequence in `README.md`.
 
-### Reguły wykonania
-- Zachowaj pełną kompatybilność ze zweryfikowanym w M3 serwisem `/stats`.
-- Uruchom lokalną walidację (`fmt`, `validate`, `tflint` / `checkov`).
-- Podsumuj utworzone pliki i ZATRZYMAJ SIĘ przed `terraform apply`.
+### Execution Rules
+- Maintain full compatibility with the `/stats` service verified in M3.
+- Run local validation (`fmt`, `validate`, `tflint` / `checkov`).
+- Summarize created files and STOP prior to `terraform apply`.

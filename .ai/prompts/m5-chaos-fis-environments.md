@@ -1,29 +1,29 @@
-Działaj jako Principal Cloud Architect i Senior DevOps Engineer. Zakończ budowę repozytorium IaC (Terraform / OpenTofu), realizując **Milestone 5 (M5)**.
+Act as a Principal Cloud Architect and Senior DevOps Engineer. Finalize the IaC repository (Terraform / OpenTofu), implementing **Milestone 5 (M5)**.
 
-### Kontekst (Single Source of Truth)
-Przeczytaj poniższe pliki oraz pliki `variables.tf` / `outputs.tf` wszystkich modułów w `modules/`:
+### Context (Single Source of Truth)
+Read the following files and the `variables.tf` / `outputs.tf` files of all modules in `modules/`:
 - `docs/requirements/nfr-baseline.md`
 - `docs/lld/module-contracts.md`
 - `docs/governance/tagging-policy.md`
 - `docs/adr/ADR-001.md` (Multi-Region Warm Standby)
-- `docs/adr/ADR-008.md` (Izolacja Kont AWS i Perf/Opt 1:1)
+- `docs/adr/ADR-008.md` (AWS Account Isolation and 1:1 Perf/Opt)
 - `docs/adr/ADR-010.md` (Observability ADOT, AMP, AMG)
-- `docs/adr/ADR-011.md` (Wdrożenia Canary)
-- `docs/capacity-planning/sizing-model/01-architectural-assumptions.md`
-- `docs/capacity-planning/sizing-model/07-resilience-ha-dr.md`
-- `docs/capacity-planning/sizing-model/09-observability-sre-incidents.md`
-- `docs/capacity-planning/sizing-model/10-environments-test-data.md`
-- `docs/capacity-planning/sizing-model/12-tradeoffs-risks-evolution.md`
+- `docs/adr/ADR-011.md` (Canary Deployments)
+- `docs/capacity-planning/01-architectural-assumptions.md`
+- `docs/capacity-planning/07-resilience-ha-dr.md`
+- `docs/capacity-planning/09-observability-sre-incidents.md`
+- `docs/capacity-planning/10-environments-test-data.md`
+- `docs/capacity-planning/12-tradeoffs-risks-evolution.md`
 
-### Zakres Milestone 5 (M5): Pełne Observability, Chaos Engineering (FIS) i Środowiska (`environments/`)
-1. Uzupełnij moduł `observability-security` o:
-   - **AWS X-Ray** z regułami *Tail-Based Sampling* (100% błędów i powolnych zapytań, 0,5% ruchu normalnego — Sekcja 9).
-   - Alertowanie oparte wyłącznie o **SLO Burn Rate** (dla ogólnego SLI ≥ 99,5% oraz krytycznego `/payments` SLO 99,99%) i testy syntetyczne.
-   - Scenariusze eksperymentów **AWS Fault Injection Service (FIS)** weryfikujące odporność przy pełnym ruchu **46 313 Peak RPS** (awaria AZ, utrata cache'u Valkey + *Progressive Ramp-Up*, degradacja 3rd-party, failover regionu).
-2. Skonfiguruj wszystkie docelowe środowiska w `environments/`: `shared-services`, `dev` (ephemeral pod PR), `staging` (skala 15%, 100% zgodności architektonicznej), `perf-opt` (skala 1:1) oraz `prod`, spinając **4 odizolowane warstwy stanu** per środowisko i stosując dokładne mnożniki skali z Sekcji 10.
-3. Utwórz w **`docs/runbooks/chaos-fis-and-go-live-checklist.md`** kompletną listę scenariuszy FIS oraz bramkę akceptacyjną (*Production Readiness Review*) przed otwarciem ruchu produkcyjnego, a także sfinalizuj pełną instrukcję `terraform apply` w `README.md`.
+### Milestone 5 (M5) Scope: Full Observability, Chaos Engineering (FS), and Environments (`environments/`)
+1. Complete the `observability-security` module with:
+   - **AWS X-Ray** with *Tail-Based Sampling* rules (100% of errors and slow requests, 0.5% of normal traffic — Section 9).
+   - Alerting based exclusively on **SLO Burn Rate** (for overall SLI ≥ 99.5% and critical `/payments` SLO 99.99%) and synthetic tests.
+   - **AWS Fault Injection Service (FIS)** experiment scenarios verifying resilience under full **46,313 Peak RPS** traffic (AZ outage, Valkey cache loss + *Progressive Ramp-Up*, 3rd-party degradation, region failover).
+2. Configure all target environments in `environments/`: `shared-services`, `dev` (ephemeral for PRs), `staging` (15% scale, 100% architectural parity), `perf-opt` (1:1 scale), and `prod`, tying together the **4 isolated state layers** per environment and applying exact scale multipliers from Section 10.
+3. Create a complete list of FIS scenarios and a *Production Readiness Review* gate in **`docs/runbooks/chaos-fis-and-go-live-checklist.md`** prior to production traffic opening, and finalize the complete `terraform apply` guide in `README.md`.
 
-### Reguły wykonania
-- Nie zgaduj mnożników ani parametrów środowisk — użyj wyłącznie wartości z dokumentacji.
-- Uruchom pełną walidację całego repozytorium (`make fmt`, `make validate`, skanowanie bezpieczeństwa).
-- Podsumuj kompletny stan repozytorium oraz wskaż ewentualne miejsca wymagające ręcznego uzupełnienia sekretów/ID zewnętrznych.
+### Execution Rules
+- Do not guess multipliers or environment parameters — use exclusively the values from the documentation.
+- Run full validation across the entire repository (`make fmt`, `make validate`, security scanning).
+- Summarize the complete repository state and indicate any areas requiring manual supply of external secrets/IDs.

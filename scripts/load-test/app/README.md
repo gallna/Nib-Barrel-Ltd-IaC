@@ -1,42 +1,42 @@
 # Nib-Barrel Reference Benchmark Container (`/stats` + Worker)
 
-Ten mikrokontener stanowi minimalną referencyjną implementację serwisu `/stats` oraz workera *Batch Upsert* na architekturę **AWS Graviton ARM64**.
+This micro-container provides a minimal reference implementation of the `/stats` service and the *Batch Upsert* worker for the **AWS Graviton ARM64** architecture.
 
-## Główne Funkcjonalności
+## Core Features
 
 1. **Dual Role (`SERVICE_ROLE`):**
-   - `stats`: Serwer HTTP na porcie 8080 realizujący ścieżki `/v1/stats/*` oraz `/healthz`.
-   - `worker-stats_batch_upsert`: Proces tła konsumujący wiadomości z kolejki Amazon SQS i wykonujący zbiorcze zapisy do relacyjnej bazy Aurora co 2 sekundy (do 500 rekordów).
-2. **Wzorzec Cache-Aside + Write-Behind (ADR-005):**
-   - `GET /v1/stats/:id`: Odczyt z Valkey (`X-Cache: HIT`). Przy braku klucza odczyt z bazy i zapis w cache z TTL 24h ± 15 min.
-   - `POST /v1/stats/:id`: Atomowa inkrementacja statystyk w Valkey, asynchroniczne odłożenie zdarzenia w SQS i natychmiastowa odpowiedź `202 Accepted` (<15 ms).
+   - `stats`: HTTP server on port 8080 handling `/v1/stats/*` and `/healthz` endpoints.
+   - `worker-stats_batch_upsert`: Background process consuming messages from an Amazon SQS queue and performing batch writes to the Aurora relational database every 2 seconds (up to 500 records).
+2. **Cache-Aside + Write-Behind Pattern (ADR-005):**
+   - `GET /v1/stats/:id`: Read from Valkey (`X-Cache: HIT`). On cache miss, read from database and populate cache with TTL 24h ± 15 min.
+   - `POST /v1/stats/:id`: Atomic increment of statistics in Valkey, asynchronous event queueing in SQS, and immediate `202 Accepted` response (<15 ms).
 3. **Load Shedding:**
-   - Wbudowany ogranicznik współbieżności chroniący pętlę zdarzeń przed zalaniem przy skokach ruchu.
-   - Jeśli liczba żądań w toku (`in_flight`) przekroczy `MAX_CONCURRENT_REQUESTS` (domyślnie 500 na zadanie), kontener natychmiast odrzuca nowe żądania kodem `429 Too Many Requests` z nagłówkiem `Retry-After: 1`, utrzymując SLO `p99 < 150 ms` dla żądań już przetwarzanych.
-4. **Telemetria OpenTelemetry (ADR-010):**
-   - Integracja z lokalnym sidecarem ADOT (`http://127.0.0.1:4317` / `http://127.0.0.1:4318`).
+   - Built-in concurrency limiter protecting the event loop from flooding during traffic surges.
+   - If in-flight requests (`in_flight`) exceed `MAX_CONCURRENT_REQUESTS` (default: 500 per task), the container immediately rejects new requests with `429 Too Many Requests` and `Retry-After: 1`, maintaining `p99 < 150 ms` SLO for requests already in processing.
+4. **OpenTelemetry Telemetry (ADR-010):**
+   - Integration with local ADOT sidecar (`http://127.0.0.1:4317` / `http://127.0.0.1:4318`).
 
-## Zmienne Środowiskowe
+## Environment Variables
 
-| Zmienna | Domyślna | Opis |
+| Variable | Default | Description |
 | :--- | :--- | :--- |
-| `SERVICE_ROLE` | `stats` | Rola: `stats` lub `worker-stats_batch_upsert` |
-| `PORT` | `8080` | Port HTTP serwera |
-| `VALKEY_ENDPOINT` | `""` | Adres klastra Valkey (ElastiCache) |
-| `STATS_SQS_URL` | `""` | URL kolejki SQS Write-Behind |
-| `RDS_PROXY_RW_ENDPOINT` | `""` | Read/Write endpoint RDS Proxy do Aurory |
-| `RDS_PROXY_RO_ENDPOINT` | `""` | Read-Only endpoint RDS Proxy do replik |
-| `MAX_CONCURRENT_REQUESTS` | `500` | Próg odcinania ruchu (*Load Shedding*) |
-| `BATCH_SIZE` | `500` | Maksymalna wielkość paczki workera |
-| `FLUSH_WINDOW_SEC` | `2` | Okno czasowe zrzucania paczki do bazy (sekundy) |
+| `SERVICE_ROLE` | `stats` | Role: `stats` or `worker-stats_batch_upsert` |
+| `PORT` | `8080` | HTTP server port |
+| `VALKEY_ENDPOINT` | `""` | Valkey cluster address (ElastiCache) |
+| `STATS_SQS_URL` | `""` | Write-Behind SQS queue URL |
+| `RDS_PROXY_RW_ENDPOINT` | `""` | RDS Proxy Read/Write endpoint for Aurora |
+| `RDS_PROXY_RO_ENDPOINT` | `""` | RDS Proxy Read-Only endpoint for replicas |
+| `MAX_CONCURRENT_REQUESTS` | `500` | Traffic shedding threshold (*Load Shedding*) |
+| `BATCH_SIZE` | `500` | Maximum worker batch size |
+| `FLUSH_WINDOW_SEC` | `2` | Database flush time window (seconds) |
 
-## Budowanie i Publikacja (ECR)
+## Build and Push (ECR)
 
 ```bash
-# Budowanie wieloplatformowe dla Graviton (ARM64)
+# Multi-platform build for Graviton (ARM64)
 docker buildx build --platform linux/arm64 -t gm-stats-benchmark:latest scripts/load-test/app/
 
-# Tagowanie i push do ECR w shared-services
+# Tag and push to ECR in shared-services
 aws ecr get-login-password --region eu-central-1 | docker login --username AWS --password-stdin <ACCOUNT_ID>.dkr.ecr.eu-central-1.amazonaws.com
 docker tag gm-stats-benchmark:latest <ACCOUNT_ID>.dkr.ecr.eu-central-1.amazonaws.com/gm-perf-opt-stats:latest
 docker push <ACCOUNT_ID>.dkr.ecr.eu-central-1.amazonaws.com/gm-perf-opt-stats:latest

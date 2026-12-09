@@ -1,117 +1,116 @@
-## Sekcja 8: Bezpieczeństwo, Zgodność (GDPR), Potok Analityczny (BI) i LiveOps
+## Section 8: Security, Compliance (GDPR), Analytical Pipeline (BI), and LiveOps
 
-### 8.1. Zarządzanie Tożsamością, Szyfrowaniem i Sekretami
+### 8.1. Identity Management, Encryption, and Secrets
 
-Przy 134M kont graczy i 44 inżynierach dostęp do danych musi być rygorystycznie odizolowany zarówno od sieci publicznej, jak i między poszczególnymi usługami:
+With 134M player accounts and 44 engineers, access to data must be rigorously isolated both from the public network and between individual services:
 
-1. **Zasada *Least Privilege* per Serwis ECS:**
-* Każda z 13 usług ECS posiada własną rolę **IAM Task Role**. Przykładowo: kontener `service-stats` ma uprawnienia wyłącznie do zapisu w konkretnej kolejce SQS i klastrze Valkey swojego API — nie ma żadnych uprawnień do baz płatności ani sekretów innych gier.
-
-
-2. **Szyfrowanie w tranzycie i w spoczynku (Multi-Region KMS):**
-* Wymuszamy **TLS 1.3** na wszystkich ALB, CloudFront oraz połączeniach wewnętrznych (ECS -> RDS Proxy, ECS -> Valkey).
-* Wszystkie bazy Aurora, kolejki SQS, tabele DynamoDB i buckety S3 są szyfrowane kluczami zarządzanymi przez klienta (**AWS KMS Customer Managed Keys — CMK**) w wariancie **Multi-Region (`mrk-*`)**, co gwarantuje natychmiastowe odszyfrowanie danych w Irlandii (`eu-west-1`) po przełączeniu DR.
+1. **Principle of Least Privilege per ECS Service:**
+* Each of the 13 ECS services has its own **IAM Task Role**. For example: the `service-stats` container has permissions exclusively to write to its API's specific SQS queue and Valkey cluster — it has zero permissions for payment databases or secrets of other games.
 
 
-3. **Automatyczna rotacja poświadczeń (AWS Secrets Manager):**
-* Kontenery ECS nie posiadają haseł do baz danych w zmiennych środowiskowych. Uwierzytelniają się do **Amazon RDS Proxy** za pomocą **IAM Database Authentication** (krótkotrwałe tokeny kryptograficzne ważne 15 minut), a hasła techniczne między RDS Proxy a Aurorą są rotowane automatycznie co 30 dni przez Secrets Manager bez przerywania aktywnych sesji.
+2. **Encryption in Transit and at Rest (Multi-Region KMS):**
+* We enforce **TLS 1.3** on all ALBs, CloudFront, and internal connections (ECS -> RDS Proxy, ECS -> Valkey).
+* All Aurora databases, SQS queues, DynamoDB tables, and S3 buckets are encrypted with **AWS KMS Customer Managed Keys (CMK)** in the **Multi-Region (`mrk-*`)** variant, guaranteeing immediate decryption of data in Ireland (`eu-west-1`) upon DR failover.
 
 
-
----
-
-### 8.2. Ochrona przed Botami, Oszustwami i Nadużyciami API
-
-Gry mobilne o skali 75M MAU są ciągłym celem farm botów, ataków *credential stuffing* na `/auth` oraz prób manipulacji wynikami na `/stats`:
-
-1. **Weryfikacja integralności urządzeń (Google Play Integrity API):**
-* Podczas logowania (`/auth`) i przed zainicjowaniem zakupu (`/payments`), klient Android przesyła token z **Google Play Integrity API**. Serwer weryfikuje, czy żądanie pochodzi z oryginalnej binarki gry pobranej ze sklepu Google Play i uruchomionej na niezmodyfikowanym urządzeniu (blokada emulatorów i zrootowanych skryptów).
-
-
-2. **Ochrona przed *Replay Attacks* na `/stats` i `/payments`:**
-* Każde żądanie modyfikujące stan zawiera nagłówki `X-Request-Timestamp` oraz `X-Request-Nonce` wraz z podpisem HMAC. Serwer odrzuca żądania starsze niż **60 sekund**, a zużyte wartości `Nonce` zapisuje w Valkey (z TTL = 65 s), uniemożliwiając przechwycenie i wielokrotne wysłanie tej samej paczki punktów.
-
-
-3. **Wielowarstwowe filtrowanie na krawędzi (AWS WAF):**
-* **Geo-blocking / Anomaly Detection:** automatyczne dławienie ruchu z centrów danych (AWS/GCP/Azure IP ranges — gracze mobilni i webowi łączą się z sieci operatorskich, nie z serwerowni).
-* **Managed Rule Groups:** ochrona przed OWASP Top 10, SQL Injection oraz znanymi botnetami na poziomie ALB i CloudFront.
+3. **Automatic Credential Rotation (AWS Secrets Manager):**
+* ECS containers do not store database passwords in environment variables. They authenticate to **Amazon RDS Proxy** using **IAM Database Authentication** (short-lived cryptographic tokens valid for 15 minutes), and technical passwords between RDS Proxy and Aurora are rotated automatically every 30 days by Secrets Manager without interrupting active sessions.
 
 
 
 ---
 
-### 8.3. Zgodność z RODO (GDPR) w Infrastrukturze Europejskiej
+### 8.2. Protection Against Bots, Fraud, and API Abuse
 
-Przetwarzanie danych osobowych (PII: adresy IP, identyfikatory urządzeń, powiązania kont Google/e-mail, historia płatności) wymaga rozwiązań odpornych na audyty prawne:
+Mobile games at a scale of 75M MAU are a constant target for bot farms, *credential stuffing* attacks on `/auth`, and score manipulation attempts on `/stats`:
 
-1. **Twarda blokada geograficzna (AWS Organizations SCP):**
-* Na poziomie całej organizacji AWS nakładamy politykę **Service Control Policy (SCP)** blokującą tworzenie jakichkolwiek zasobów poza regionami `eu-central-1` i `eu-west-1` (z wyjątkiem globalnych usług brzegowych IAM/CloudFront/Route53). Daje to 100% gwarancji prawnej, że dane graczy nie opuszczą UE.
-
-
-2. **Prawo do bycia zapomnianym (*Crypto-Shredding*):**
-* Usunięcie konta gracza z żywej bazy Aurora i DynamoDB jest proste, ale RODO wymaga również usunięcia jego danych z kopii zapasowych i archiwów S3. Ponieważ backupy są niemodyfikowalne, stosujemy **Crypto-Shredding**:
-* Dane wrażliwe gracza (PII) są szyfrowane dedykowanym dla danego użytkownika kluczem danych (**DEK — Data Encryption Key**) przechowywanym w osobnej tabeli `player_encryption_keys` w DynamoDB.
-* Gdy gracz zażąda usunięcia konta (Art. 17 RODO), usuwamy jego rekordy z Aurory oraz **niszczymy jego klucz DEK w DynamoDB**. W efekcie jego dane we wszystkich kopiach zapasowych i archiwach S3 stają się kryptograficznie nieodczytywalne i bezużyteczne.
+1. **Device Integrity Verification (Google Play Integrity API):**
+* During login (`/auth`) and prior to purchase initiation (`/payments`), the Android client submits a token from the **Google Play Integrity API**. The server verifies that the request originates from the original game binary downloaded from the Google Play store and run on an unmodified device (blocking emulators and rooted scripts).
 
 
+2. **Protection Against *Replay Attacks* on `/stats` and `/payments`:**
+* Every state-modifying request contains `X-Request-Timestamp` and `X-Request-Nonce` headers along with an HMAC signature. The server rejects requests older than **60 seconds**, and stores spent `Nonce` values in Valkey (with TTL = 65 s), preventing interception and replay of the same score batch.
 
 
-3. **Niemodyfikowalny audyt (Compliance Vault):**
-* Wszystkie logi dostępu administratorów (**AWS CloudTrail**) oraz rejestry transakcji finansowych są przesyłane do dedykowanego konta audytowego z włączonym **S3 Object Lock (Compliance Mode)** na okres 5 lat (wymóg przepisów podatkowych i księgowych UE).
+3. **Multi-Layered Edge Filtering (AWS WAF):**
+* **Geo-blocking / Anomaly Detection:** automatic throttling of traffic from data centers (AWS/GCP/Azure IP ranges — mobile and web players connect from carrier networks, not datacenters).
+* **Managed Rule Groups:** protection against OWASP Top 10, SQL Injection, and known botnets at the ALB and CloudFront levels.
 
 
 
 ---
 
-### 8.4. Odizolowany Potok Analityczny (BI) i LiveOps (Remote Config)
+### 8.3. GDPR Compliance in European Infrastructure
 
-Przy 44 inżynierach i 6 grach, analitycy biznesowi oraz game designerzy będą codziennie analizować retencję (D1/D7/D30), balans rozgrywki i konwersję sklepów.
+Processing Personal Identifiable Information (PII: IP addresses, device identifiers, Google/email account bindings, payment history) requires solutions resilient to legal audits:
 
-#### Zasada zero zapytań analitycznych na produkcyjnej Aurorze:
-
-* **Strumieniowanie zdarzeń (Event Streaming):**
-* Kontenery ECS oraz procesy *Transactional Outbox* wysyłają zdarzenia telemetryczne i biznesowe bezpośrednio do **Amazon Data Firehose** (bez obciążania baz SQL).
-* Firehose automatycznie buforuje zdarzenia (co 60 sekund lub 64 MB), konwertuje je w locie do kolumnowego formatu **Apache Parquet** i zapisuje w hurtowni danych **Amazon S3 (Data Lake)** w strukturze **Apache Iceberg** (partycjonowanej po `game_id/year/month/day`).
-* Zespoły BI odpytują te dane za pomocą **Amazon Athena** lub **Amazon Redshift Serverless** — nawet najbardziej skomplikowane zapytanie analityczne skanujące miliardy wierszy ma **0% wpływu** na wydajność produkcyjnych gier.
+1. **Hard Geographic Lockdown (AWS Organizations SCP):**
+* Across the entire AWS organization, we apply a **Service Control Policy (SCP)** blocking the creation of any resources outside the `eu-central-1` and `eu-west-1` regions (except for global edge services IAM/CloudFront/Route53). This provides 100% legal assurance that player data will not leave the EU.
 
 
+2. **Right to Be Forgotten (*Crypto-Shredding*):**
+* Deleting a player account from the live Aurora and DynamoDB databases is straightforward, but GDPR also requires removing their data from backups and S3 archives. Because backups are immutable, we use **Crypto-Shredding**:
+* Player PII is encrypted with a user-specific **Data Encryption Key (DEK)** stored in a separate `player_encryption_keys` table in DynamoDB.
+* When a player requests account deletion (GDPR Art. 17), we delete their records from Aurora and **destroy their DEK key in DynamoDB**. Consequently, their data across all backups and S3 archives becomes cryptographically unreadable and useless.
 
-#### LiveOps i Feature Flags (AWS AppConfig):
 
-* Zamiast wdrażać nowe obrazy kontenerów ECS w celu zmiany parametrów eventu w grze, włączenia nowego pakietu w sklepie czy aktywacji trybu awaryjnego (`DR_WARMUP_MODE`), korzystamy z **AWS AppConfig**:
-* Kontenery ECS trzymają lokalnego agenta AppConfig (sidecar), który pobiera konfigurację w milisekundach z pamięci lokalnej.
-* Wdrożenia konfiguracji przechodzą przez **automatyczne walidatory schematów JSON** i są wdrażane stopniowo (np. *Canary 10% przez 5 minut*) z automatycznym wycofaniem (*rollback*), jeśli wzrośnie wskaźnik błędów w CloudWatch.
+
+
+3. **Immutable Audit Trail (Compliance Vault):**
+* All administrator access logs (**AWS CloudTrail**) and financial transaction ledgers are forwarded to a dedicated audit account with **S3 Object Lock (Compliance Mode)** enabled for a retention period of 5 years (EU tax and accounting regulations requirement).
 
 
 
 ---
 
-### 8.5. Wsadowe parametry dla Terraform / Gemini CLI (Sekcja 8)
+### 8.4. Isolated Analytical Pipeline (BI) and LiveOps (Remote Config)
+
+With 44 engineers and 6 games, business analysts and game designers will daily analyze retention (D1/D7/D30), game balance, and store conversion.
+
+#### The Rule of Zero Analytical Queries on Production Aurora:
+
+* **Event Streaming:**
+* ECS containers and *Transactional Outbox* processes send telemetry and business events directly to **Amazon Data Firehose** (without burdening SQL databases).
+* Firehose automatically buffers events (every 60 seconds or 64 MB), converts them on the fly to column-oriented **Apache Parquet** format, and writes them to the **Amazon S3 (Data Lake)** data warehouse in **Apache Iceberg** format (partitioned by `game_id/year/month/day`).
+* BI teams query this data using **Amazon Athena** or **Amazon Redshift Serverless** — even the most complex analytical query scanning billions of rows has **0% impact** on production game performance.
+
+
+
+#### LiveOps and Feature Flags (AWS AppConfig):
+
+* Instead of deploying new ECS container images to change in-game event parameters, enable a new store bundle, or activate emergency mode (`DR_WARMUP_MODE`), we use **AWS AppConfig**:
+* ECS containers maintain a local AppConfig agent (sidecar) that fetches configuration within milliseconds from local memory.
+* Configuration deployments pass through **automatic JSON schema validators** and are deployed progressively (e.g., *Canary 10% for 5 minutes*) with automatic rollback if CloudWatch error rates spike.
+
+
+
+---
+
+### 8.5. Batch Parameters for Terraform / Gemini CLI (Section 8)
 
 ```hcl
 locals {
   allowed_eu_regions = ["eu-central-1", "eu-west-1"]
 
   security_controls = {
-    kms_multi_region       = true
-    secrets_rotation_days  = 30
-    waf_rate_limit_5min    = 3000 # Maks. 3000 żądań na 5 min z jednego IP (10 req/s)
-    audit_retention_years  = 5
+    kms_multi_region      = true
+    secrets_rotation_days = 30
+    waf_rate_limit_5min   = 3000 # Max 3,000 requests per 5 min from single IP (10 req/s)
+    audit_retention_years = 5
   }
 
   analytics_pipeline = {
-    firehose_buffer_size_mb  = 64
-    firehose_buffer_interval = 60 # sekundy
-    storage_format           = "PARQUET"
-    table_format             = "ICEBERG"
+    firehose_buffer_size_mb   = 64
+    firehose_buffer_interval  = 60 # seconds
+    storage_format            = "PARQUET"
+    table_format              = "ICEBERG"
     s3_lifecycle_glacier_days = 180
   }
 
   appconfig_deployment = {
-    growth_factor      = 20.0
-    deployment_duration = 5  # minuty
-    bake_time          = 5   # minuty na obserwację alarmów przed zatwierdzeniem
+    growth_factor       = 20.0
+    deployment_duration = 5  # minutes
+    bake_time           = 5   # minutes to observe alarms before approval
   }
 }
-
 ```

@@ -1,35 +1,35 @@
-Działaj jako Principal Cloud Architect i Senior DevOps Engineer. Kontynuuj budowę repozytorium IaC (Terraform / OpenTofu), realizując WYŁĄCZNIE **Milestone 2 (M2)**.
+Act as a Principal Cloud Architect and Senior DevOps Engineer. Continue building the IaC repository (Terraform / OpenTofu), implementing EXCLUSIVELY **Milestone 2 (M2)**.
 
-### Kontekst (Single Source of Truth)
-Przeczytaj TYLKO poniższe pliki (plus wygenerowane wcześniej `outputs.tf` z warstw `00-foundation`, `01-network-edge` i `observability-security`):
+### Context (Single Source of Truth)
+Read ONLY the following files (plus the previously generated `outputs.tf` from `00-foundation`, `01-network-edge`, and `observability-security` layers):
 - `docs/lld/module-contracts.md`
 - `docs/hld/architecture.md`
 - `docs/requirements/nfr-baseline.md`
 - `docs/adr/ADR-001.md` (Multi-Region Warm Standby)
-- `docs/adr/ADR-004.md` (Aurora Global Database I/O-Optimized i RDS Proxy)
-- `docs/adr/ADR-005.md` (Write-Behind: Valkey + SQS dla `/stats`)
-- `docs/adr/ADR-006.md` (DynamoDB Global Tables i klucze ES256 dla `/auth`)
-- `docs/adr/ADR-007.md` (ACID i Transactional Outbox dla `/payments`)
+- `docs/adr/ADR-004.md` (Aurora Global Database I/O-Optimized and RDS Proxy)
+- `docs/adr/ADR-005.md` (Write-Behind: Valkey + SQS for `/stats`)
+- `docs/adr/ADR-006.md` (DynamoDB Global Tables and ES256 keys for `/auth`)
+- `docs/adr/ADR-007.md` (ACID and Transactional Outbox for `/payments`)
 - `docs/adr/ADR-009.md` (Crypto-Shredding GDPR Art. 17)
-- `docs/capacity-planning/sizing-model/04-data-caching-connections.md`
-- `docs/capacity-planning/sizing-model/05-critical-business-paths.md`
-- `docs/capacity-planning/sizing-model/06-external-integrations-resilience.md`
-- `docs/capacity-planning/sizing-model/07-resilience-ha-dr.md`
-- `docs/capacity-planning/sizing-model/08-security-gdpr-bi-liveops.md`
+- `docs/capacity-planning/04-data-caching-connections.md`
+- `docs/capacity-planning/05-critical-business-paths.md`
+- `docs/capacity-planning/06-external-integrations-resilience.md`
+- `docs/capacity-planning/07-resilience-ha-dr.md`
+- `docs/capacity-planning/08-security-gdpr-bi-liveops.md`
 
-### Zakres Milestone 2 (M2): Warstwa Danych (`02-data-stateful`) i Runbook DR GameDay
-1. Zaimplementuj `data-aurora-global`: **4 dedykowane klastry Amazon Aurora Global Database** (3x PostgreSQL, 1x MySQL dla API #1–#4) na instancjach Graviton (`db.r8g` / `db.r7g`) w trybie **I/O-Optimized** (`eu-central-1` -> `eu-west-1`, realne RPO < 5 s) wraz z dedykowanymi **Amazon RDS Proxy** przed każdym klastrem.
-2. Zaimplementuj `data-valkey-dynamodb`:
-   - Klastry **Amazon ElastiCache (Valkey)** w trybie *Cluster Mode Enabled* oraz kolejki **Amazon SQS** pod *Write-Behind* (41,2k RPS dla `/stats`).
-   - **Amazon DynamoDB Global Tables** dla `/auth` (tokeny odświeżania, 4,3k RPS) oraz tabele/kolejki rekoncyliacji dla integracji 3rd-party i *Transactional Outbox* (`/payments`, 741 RPS).
-   - Zasoby potoku BI (**Amazon Data Firehose -> S3 Iceberg -> Athena**) oraz szyfrowanie KMS pod *Crypto-Shredding*.
-3. Podepnij metryki baz Aurora, RDS Proxy, Valkey, DynamoDB i SQS do AMP/AMG z M1.
-4. Podepnij warstwę `02-data-stateful` do `perf-opt` i utwórz:
-   - Automatyczne skrypty w `scripts/dr-gameday/`.
-   - Trwały runbook operacyjny w **`docs/runbooks/dr-failover-gameday.md`** opisujący krok po kroku weryfikację celu **RTO ≤ 15 min (~6,5 min)** przy użyciu **AWS Systems Manager + Route 53 ARC** oraz procedurę *Progressive Ramp-Up* dla zimnego cache'u Valkey (Sekcja 7).
-   - Aktualizację kolejności `terraform apply` w `README.md`.
+### Milestone 2 (M2) Scope: Data Layer (`02-data-stateful`) and DR GameDay Runbook
+1. Implement `data-aurora-global`: **4 dedicated Amazon Aurora Global Database clusters** (3x PostgreSQL, 1x MySQL for API #1–#4) on Graviton instances (`db.r8g` / `db.r7g`) in **I/O-Optimized** mode (`eu-central-1` -> `eu-west-1`, real-world RPO < 5 s) along with dedicated **Amazon RDS Proxy** instances in front of each cluster.
+2. Implement `data-valkey-dynamodb`:
+   - **Amazon ElastiCache (Valkey)** clusters in *Cluster Mode Enabled* and **Amazon SQS** queues for *Write-Behind* (41.2k RPS for `/stats`).
+   - **Amazon DynamoDB Global Tables** for `/auth` (refresh tokens, 4.3k RPS) and reconciliation tables/queues for 3rd-party integration and *Transactional Outbox* (`/payments`, 741 RPS).
+   - BI pipeline resources (**Amazon Data Firehose -> S3 Iceberg -> Athena**) and KMS encryption for *Crypto-Shredding*.
+3. Hook up Aurora, RDS Proxy, Valkey, DynamoDB, and SQS metrics to AMP/AMG from M1.
+4. Wire up the `02-data-stateful` layer into `perf-opt` and create:
+   - Automated scripts in `scripts/dr-gameday/`.
+   - A permanent operational runbook in **`docs/runbooks/dr-failover-gameday.md`** describing step-by-step verification of the **RTO ≤ 15 min (~6.5 min)** target using **AWS Systems Manager + Route 53 ARC** and the *Progressive Ramp-Up* procedure for cold Valkey caches (Section 7).
+   - Update to the `terraform apply` sequence in `README.md`.
 
-### Reguły wykonania
-- Klasy instancji, parametry IOPS/pamięci i retencja muszą ściśle wynikać z dokumentacji.
-- Uruchom lokalną walidację (`fmt`, `validate`, `tflint` / `checkov`).
-- Podsumuj utworzone pliki oraz kroki wykonania **DR Failover GameDay** po `terraform apply`, i ZATRZYMAJ SIĘ.
+### Execution Rules
+- Instance classes, IOPS/memory parameters, and retention periods must strictly follow the documentation.
+- Run local validation (`fmt`, `validate`, `tflint` / `checkov`).
+- Summarize created files and execution steps for **DR Failover GameDay** post-`terraform apply`, and STOP.
