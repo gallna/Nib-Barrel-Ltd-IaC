@@ -14,7 +14,7 @@ Wdrożenie realizowane jest etapowo (*Walking Skeleton* + wczesna walidacja DR i
 - [x] **M2: Warstwa Danych i DR Failover GameDay** (`data-aurora-global`, `data-valkey-dynamodb` + runbook weryfikacji RPO/RTO)
 - [x] **M3: Thin Vertical Slice** (`compute-ecs-fargate` na ECS Fargate ARM64 Graviton + worker Batch Upsert + test obciążeniowy k6 dla 38,5–41,2k RPS)
 - [x] **M4: Pełna Warstwa Compute i Canary** (13 odizolowanych serwisów w 5 klastrach ECS Fargate ARM64, LiveOps AppConfig, workery Transactional Outbox i rekoncyliacji 3rd-party, autoskalowanie do 273 zadań i wdrożenia CodeDeploy Canary z automatycznym rollbackiem)
-- [ ] **M5: Pełne Observability, Chaos Engineering (FIS) i Środowiska** (X-Ray Tail-Based Sampling, SLO Burn Rate, AWS FIS, spięcie `shared-services`, `dev`, `staging`, `perf-opt`, `prod`)
+- [x] **M5: Pełne Observability, Chaos Engineering (FIS) i Środowiska** (X-Ray Tail-Based Sampling, SLO Burn Rate, AWS FIS, spięcie `shared-services`, `dev`, `staging`, `perf-opt`, `prod`)
 
 ---
 

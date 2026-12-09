@@ -8,7 +8,7 @@ fmt:
 
 validate:
 	@echo "==> Running terraform validate across environments..."
-	@for env in environments/perf-opt; do \
+	@for env in environments/*; do \
 		if [ -d "$$env" ]; then \
 			echo "Validating $$env..."; \
 			cd $$env && terraform init -backend=false && terraform validate && cd - > /dev/null; \
