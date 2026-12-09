@@ -1,0 +1,106 @@
+name: "Terraform Dev Emulator Validation"
+
+on:
+  push:
+    branches:
+      - Thin
+      - master
+  pull_request:
+    branches:
+      - Thin
+      - master
+  schedule:
+    # Run daily at 03:00 UTC for automated drift detection & health check
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-dev-environment:
+    name: "Validate Dev on AWS Emulator"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.5"
+          terraform_wrapper: false
+
+      - name: Build AWS Emulator Docker Image
+        run: |
+          docker build -t aws-emulator -f docker/aws-emulator/Dockerfile .
+
+      - name: Start AWS Emulator Container
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/data"
+          chmod -R 777 "$GITHUB_WORKSPACE/data"
+          docker run -d --name aws-emulator \
+            --rm \
+            --memory=2g \
+            --memory-swap=2g \
+            -p 9297:9297 \
+            -v "$GITHUB_WORKSPACE/data:/home/emulator/.aws/emulator" \
+            aws-emulator
+
+      - name: Wait for AWS Emulator Health
+        run: |
+          echo "Waiting for AWS Emulator to initialize and generate CA certificate..."
+          MAX_ATTEMPTS=45
+          for i in $(seq 1 $MAX_ATTEMPTS); do
+            if [ -f "$GITHUB_WORKSPACE/data/9297/ca.pem" ] && [ -f "$GITHUB_WORKSPACE/data/9297/emulator_credentials" ]; then
+              if curl -s --cacert "$GITHUB_WORKSPACE/data/9297/ca.pem" https://127.0.0.1:9297/__admin/health | grep -q "ok"; then
+                echo "AWS Emulator is healthy and ready!"
+                break
+              fi
+            fi
+            if [ "$i" -eq "$MAX_ATTEMPTS" ]; then
+              echo "Timeout waiting for AWS Emulator."
+              docker logs aws-emulator
+              exit 1
+            fi
+            sleep 1
+          done
+
+      - name: Configure AWS Environment Variables
+        run: |
+          echo "AWS_ENDPOINT_URL=https://127.0.0.1:9297" >> $GITHUB_ENV
+          echo "AWS_SHARED_CREDENTIALS_FILE=$GITHUB_WORKSPACE/data/9297/emulator_credentials" >> $GITHUB_ENV
+          echo "AWS_CONFIG_FILE=$GITHUB_WORKSPACE/data/9297/config" >> $GITHUB_ENV
+          echo "AWS_CA_BUNDLE=$GITHUB_WORKSPACE/data/9297/ca.pem" >> $GITHUB_ENV
+          echo "AWS_EC2_METADATA_DISABLED=true" >> $GITHUB_ENV
+          echo "AWS_DISABLE_HOST_PREFIX_INJECTION=true" >> $GITHUB_ENV
+          echo "AWS_REGION=us-east-1" >> $GITHUB_ENV
+          echo "AWS_DEFAULT_REGION=us-east-1" >> $GITHUB_ENV
+          echo "AWS_DEFAULT_PROFILE=default" >> $GITHUB_ENV
+
+      - name: Verify AWS CLI connectivity
+        run: |
+          aws sts get-caller-identity
+
+      - name: Terraform Init
+        working-directory: environments/dev
+        run: |
+          terraform init
+
+      - name: Terraform Apply (Reconcile / Provision)
+        working-directory: environments/dev
+        run: |
+          terraform apply -auto-approve
+
+      - name: Terraform Plan (Verify Idempotency & Drift)
+        working-directory: environments/dev
+        run: |
+          terraform plan -detailed-exitcode
+
+      - name: Dump Emulator Logs on Failure
+        if: failure()
+        run: |
+          echo "=== AWS Emulator Docker Logs ==="
+          docker logs --tail 200 aws-emulator || true
