@@ -70,7 +70,12 @@ Architektura opiera się na sprawdzonych usługach zarządzanych AWS (*boring te
 │   │   └── tagging-policy.md          # Obowiązkowe tagi i konwencja nazewnictwa zasobów
 │   ├── adr/
 │   │   └── ADR-001.md ... ADR-011.md  # Rejestr Decyzji Architektonicznych (Architecture Decision Records)
-│   └── runbooks/                      # Trwałe procedury operacyjne SRE (DR GameDay, Load Test, FIS Go-Live)
+│   └── runbooks/                      # Trwałe procedury operacyjne SRE (M1–M5, DR GameDay, Load Test, FIS Go-Live)
+│       ├── m1-foundation-network-observability.md  # [M1] Fundamenty, sieć, edge, limity i monitoring
+│       ├── dr-failover-gameday.md                  # [M2] Warstwa danych i weryfikacja RPO/RTO
+│       ├── load-testing-46k-rps.md                 # [M3/M4] Wycinek /stats oraz pełny pik 46,3k RPS z Canary
+│       ├── chaos-fis-and-go-live-checklist.md      # [M5] Scenariusze FIS, X-Ray i bramka PRR
+│       └── milestones-deployment-guide.md          # Przewodnik wdrożeniowy end-to-end krok po kroku
 ├── modules/                           # Reużywalne moduły OpenTofu / Terraform
 │   ├── foundation/                    # [M1/M4] AWS Organizations, SCP, Multi-Region KMS, ES256 JWT, Service Quotas
 │   ├── network-vpc/                   # [M1] VPC /16 (core-gaming, standard-gaming), 3 AZ, 9 podsieci, NAT, Endpoints
@@ -92,25 +97,84 @@ Architektura opiera się na sprawdzonych usługach zarządzanych AWS (*boring te
 
 ---
 
-## 5. Kolejność wdrożenia warstw (Terraform)
+## 5. Kolejność wdrożenia warstw i komendy Terraform per Milestone
 
-Wdrożenie infrastruktury realizowane jest sekwencyjnie w 4 niezależnych warstwach stanu (*State Layers*), eliminując zależności cykliczne:
+Wdrożenie infrastruktury realizowane jest sekwencyjnie w 4 niezależnych warstwach stanu (*State Layers*), eliminując zależności cykliczne. Wszystkie kroki dla etapów M1–M4 realizowane są w katalogu środowiska referencyjnego `environments/perf-opt`:
 
-1. **Warstwa 00 — Fundamenty (`00-foundation`):**
-   - Moduł: `modules/foundation`
-   - Zasoby: Klucze Multi-Region KMS (General, Crypto-Shredding, asymetryczny klucz ES256 do podpisywania JWT), role IAM OIDC, AWS Organizations, Service Quotas.
-2. **Warstwa 01 — Sieć i Brzeg (`01-network-edge`):**
-   - Moduły: `modules/network-vpc`, `modules/edge-routing`
-   - Zasoby: VPC `/16` (`core-gaming`, `standard-gaming` w `eu-central-1` i `eu-west-1`), NAT Gatewaye z pulą EIP, endpointy AWS PrivateLink, AWS Global Accelerator, Route 53 ARC, CloudFront i reguły AWS WAFv2.
-3. **Warstwa 02 — Dane i Stan (`02-data-stateful`):**
-   - Moduły: `modules/data-aurora-global`, `modules/data-valkey-dynamodb`
-   - Zasoby: 4 klastry Aurora Global Database (I/O-Optimized), pule połączeń RDS Proxy (RW/RO), 4 klastry ElastiCache Valkey (Cluster Mode), DynamoDB Global Tables (sesje uwierzytelniania), kolejki SQS (*Write-Behind* oraz *Payments Reconciliation*), potok BI Kinesis Firehose do S3.
-4. **Warstwa 03 — Obliczenia i Aplikacje (`03-compute-apps`):**
-   - Moduły: `modules/compute-ecs-fargate`, `modules/observability-security`
-   - Zasoby: 5 klastrów ECS Fargate Graviton ARM64 (`api-1`, `api-2`, `api-3`, `api-4`, `web`), 13 odizolowanych usług z routingiem po ścieżkach na ALB (`/stats`, `/auth`, `/payments`, `/*`), workery *Batch Upsert*, *Transactional Outbox* oraz *Payments Reconciliation*, aplikacje AWS AppConfig LiveOps z walidacją schematów JSON, reguły autoskalowania Target Tracking (do 273 zadań) oraz grupy wdrożeniowe AWS CodeDeploy Canary (`10% -> 50% -> 100%`) z automatycznym rollbackiem.
-5. **Orkiestracja w środowisku (`environments/perf-opt`):**
-   - Wszystkie moduły są spinane w katalogu środowiska docelowego (`cd environments/perf-opt`).
-   - Polecenie `terraform apply` wykonuje się na tym poziomie po wcześniejszej walidacji.
+```bash
+cd environments/perf-opt
+terraform init
+terraform validate
+```
+
+### Krok 1 — Milestone 1 (M1): Fundamenty, Sieć/Edge i Szkielet Observability
+- **Moduły:** `modules/foundation`, `modules/network-vpc`, `modules/edge-routing`, `modules/observability-security`
+- **Runbook operacyjny:** [`docs/runbooks/m1-foundation-network-observability.md`](docs/runbooks/m1-foundation-network-observability.md)
+- **Polecenie wdrożenia (Standardowe):**
+  ```bash
+  terraform apply \
+    -target=module.foundation \
+    -target=module.vpc_core_gaming_primary \
+    -target=module.vpc_standard_gaming_primary \
+    -target=module.vpc_core_gaming_dr \
+    -target=module.vpc_standard_gaming_dr \
+    -target=module.edge_routing \
+    -target=module.observability_security
+  ```
+- *Flagi dla emulatora AWS:* dodaj `-var="enable_service_quotas=false" -var="enable_dr_replicas=false" -var="manage_default_security_group=false"`.
+
+### Krok 2 — Milestone 2 (M2): Warstwa Danych i Test DR GameDay
+- **Moduły:** `modules/data-aurora-global`, `modules/data-valkey-dynamodb` + Kinesis/CloudWatch Metric Streams
+- **Runbook operacyjny:** [`docs/runbooks/dr-failover-gameday.md`](docs/runbooks/dr-failover-gameday.md)
+- **Polecenie wdrożenia:**
+  ```bash
+  terraform apply \
+    -target=module.aurora_global \
+    -target=module.valkey_dynamodb \
+    -target=aws_cloudwatch_metric_stream.amp_stream \
+    -target=aws_kinesis_firehose_delivery_stream.amp_firehose \
+    -target=aws_iam_role.metric_stream_role \
+    -target=aws_iam_role.firehose_amp_role \
+    -target=aws_s3_bucket.amp_firehose_backup
+  ```
+- **Weryfikacja DR:** uruchomienie skryptu `./../../scripts/dr-gameday/dr-failover.sh` i weryfikacja RTO ≤ 15 min oraz RPO ≤ 5 s.
+
+### Krok 3 — Milestone 3 (M3): Thin Vertical Slice (`/stats` przy 41,2k RPS)
+- **Moduły:** `modules/compute-ecs-fargate` (klastry API #1 oraz API #3, worker `stats_batch_upsert`)
+- **Runbook operacyjny:** [`docs/runbooks/load-testing-46k-rps.md`](docs/runbooks/load-testing-46k-rps.md) (Sekcja 3)
+- **Polecenie wdrożenia:**
+  ```bash
+  terraform apply \
+    -target=module.compute_ecs[\"api_1\"] \
+    -target=module.compute_ecs[\"api_3\"]
+  ```
+- **Weryfikacja obciążeniowa:** `./../../scripts/load-test/run-load-test.sh` w trybie `export TEST_MODE="stats"`.
+
+### Krok 4 — Milestone 4 (M4): Pełna Warstwa Compute i Wdrożenia Canary
+- **Moduły:** `modules/compute-ecs-fargate` (komplet 13 usług w 5 klastrach, workery Outbox i Reconciliation, AWS AppConfig LiveOps, AWS CodeDeploy Canary)
+- **Runbook operacyjny:** [`docs/runbooks/load-testing-46k-rps.md`](docs/runbooks/load-testing-46k-rps.md) (Sekcje 4–6)
+- **Polecenie wdrożenia:**
+  ```bash
+  terraform apply \
+    -target=module.compute_ecs \
+    -var="enable_canary_deployment=true"
+  ```
+- **Weryfikacja obciążeniowa i LiveOps:** pełny pik 46 313 Peak RPS (`export TEST_MODE="full"`), zmiana parametrów AppConfig w locie oraz symulacja rollbacku CodeDeploy w <15 s.
+
+### Krok 5 — Milestone 5 (M5): Chaos FIS, Observability i Rozwinięcie Środowisk
+- **Moduły:** `modules/observability-security` (X-Ray Tail-Based Sampling, alarmy SLO Burn Rate, eksperymenty AWS FIS), orkiestracja kont AWS
+- **Runbook operacyjny:** [`docs/runbooks/chaos-fis-and-go-live-checklist.md`](docs/runbooks/chaos-fis-and-go-live-checklist.md) oraz [`docs/runbooks/milestones-deployment-guide.md`](docs/runbooks/milestones-deployment-guide.md)
+- **Polecenie wdrożenia w perf-opt oraz na wszystkich kontach:**
+  ```bash
+  # 1. Zastosowanie pełnego modułu Observability & FIS w perf-opt
+  terraform apply -target=module.observability_security
+
+  # 2. Propagacja na kolejne środowiska
+  cd ../shared-services && terraform init && terraform apply -auto-approve
+  cd ../dev && terraform init && terraform apply -var="enable_service_quotas=false" -auto-approve
+  cd ../staging && terraform init && terraform apply -auto-approve
+  cd ../prod && terraform init && terraform apply -var="enable_canary_deployment=true" -auto-approve
+  ```
 
 ---
 
